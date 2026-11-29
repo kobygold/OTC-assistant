@@ -69,7 +69,7 @@ from otc_update import Updater
 from otc_server_link import ServerLink, SharedData, set_link
 
 APP_NAME = "OTC Assistant"
-APP_VERSION = "2.7.291"
+APP_VERSION = "2.7.292"
 
 APP_DIR = Path(__file__).resolve().parent
 ORDER_LOG = APP_DIR / "order_log.txt"   # the Monitor tab's Order Log, kept between runs (this computer's)
@@ -1566,6 +1566,7 @@ class MainWindow(QMainWindow):
             self, self.chart.ticker, side, price, self.chart_quotes))
         # the price / volume alerts (otc_alerts): on the chart, made and changed here, checked by the main server
         self.alerts_told = set()            # the alerts whose firing was shown here
+        self.nets_told = set()              # (netwarn key, its time): the safety-net warnings shown here
         self.chart.alert_lines = self.chart_alerts
         self.chart.new_alert.connect(self.add_alert)
         self.chart.move_alert.connect(self.move_alert)
@@ -3893,6 +3894,8 @@ class MainWindow(QMainWindow):
             self.show_position_default()
         if key == "" or key.startswith(otc_alerts.PREFIX):
             self.on_alerts_changed(key)
+        if key.startswith(otc_alerts.NET_PREFIX):
+            self.on_net_warning(key)
         if key.startswith("news/") or key == "":
             self.on_news(key)
         if key in ("", "telegram/news_phone") and hasattr(self, "news_settings"):
@@ -5494,6 +5497,25 @@ class MainWindow(QMainWindow):
         self.update_tracked()
         if getattr(self, "alerts_dialog", None) is not None:
             self.alerts_dialog.show_alerts(self.alerts())
+
+    def on_net_warning(self, key):
+        """An ATM trade's safety-net warning (the main server's check_nets, otc_alerts.net_warnings): a beep, a
+        message, the Order Log and the Orders button, as an alert's (once a computer; not an old one)."""
+        w = (self.shared.items.get(key) or [0, None])[1]
+        if not isinstance(w, dict) or not w.get("texts") or (key, w.get("at")) in self.nets_told:
+            return
+        self.nets_told.add((key, w.get("at")))
+        if time.time() - float(w.get("at") or 0) > 300:
+            return                  # (an old one, read at the start)
+        self.sound("alerts")
+        account = key[len(otc_alerts.NET_PREFIX):].split("/")[0]
+        self.notify(f"⚠️ {w['texts'][-1]}, account ...{account}", 30000)
+        for text in w["texts"]:
+            line = self.log_order_line(f"⚠️ {text}", account)
+            if account == str(self.checklist.atm.chosen_account() or ""):
+                self.add_order_news(line)
+                self.order_news_ticker = str(w.get("ticker") or "")
+                self.show_orders_btn({"kind": "alert", "text": f"⚠️ {text}"})
 
     def on_alerts_changed(self, key):
         """An alert changed elsewhere: shown; one that just fired: a beep and a message (once a computer)."""

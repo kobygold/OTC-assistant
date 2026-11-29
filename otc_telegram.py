@@ -595,6 +595,18 @@ class TelegramBot:
         for c in chats:
             asyncio.create_task(self.send(c, text, buttons))
 
+    def net_warning(self, tail, ticker, texts):
+        """An ATM trade's safety-net warnings (the main server's check_nets): the account's phones are told, with a
+        button of its ticker, as an alert's; the Mini App's Inbox too."""
+        chats = [p["chat_id"] for p in self.phones(tail)]
+        buttons = info.alert_buttons(tail, ticker) if re.fullmatch(TICKER_RE, ticker) else None
+        for text in texts:
+            text = f"⚠️ {text} (account ...{tail})"
+            if chats:
+                self.remember([tail], text, ticker)
+            for c in chats:
+                asyncio.create_task(self.send(c, text, buttons))
+
     # ---- the Schwab login, the main server ----
     async def login_loop(self):
         while True:

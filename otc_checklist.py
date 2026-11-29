@@ -3351,12 +3351,8 @@ class AtmTrades(QObject):
                 self.save_settings(self.settings)
         self.save()
         self.update_live(e["ticker"])
-        if side == "BUY":       # the plan's safety net: the live one for the new amount and price
-            net = e.get("safety-net-live")
-            if net is not None and net != e.get("safety-net"):
-                e.setdefault("safety-net-original", e.get("safety-net"))
-                e["safety-net"] = net
-                self.save()
+        if self.take_live_net(e):       # the plan's safety net: the live one for the new amount and price
+            self.save()
 
     def _replacement(self, e, side, old_id, shares):
         """The order that took the place of the trade's old order in thinkorswim: open (or filled
@@ -3611,6 +3607,9 @@ class AtmTrades(QObject):
                      sell_time=now, sell_filled=0, note=message, sell_aon=bool(pending.get("aon")),
                      sell_shares=pending.get("shares"))
             e.pop("status", None)
+            if order_id:
+                self.update_live(e["ticker"])
+                self.take_live_net(e)       # the safety net now: the one its warnings go by (otc_alerts)
         self.save()
         self.changed.emit()
         if order_id:
@@ -3652,10 +3651,7 @@ class AtmTrades(QObject):
         e.pop("status", None)
         self.save()
         self.update_live(e["ticker"])
-        net = e.get("safety-net-live")      # the plan's safety net: the live one for the new amount and price
-        if net is not None and net != e.get("safety-net"):
-            e.setdefault("safety-net-original", e.get("safety-net"))
-            e["safety-net"] = net
+        if self.take_live_net(e):       # the plan's safety net: the live one for the new amount and price
             self.save()
         self.changed.emit()
         if order_id:
@@ -3756,6 +3752,16 @@ class AtmTrades(QObject):
                 else:               # Sell ATM can send it again
                     e.update(state="bought", sell_end=status.lower(), note=f"The sell order was {status.lower()}"
                                                   + (f" after {filled:,} were sold." if filled else "."))
+
+    @staticmethod
+    def take_live_net(e):
+        """The trade's safety net: the live one (a buy / sell order sent or updated). Whether it changed."""
+        net = e.get("safety-net-live")
+        if net is None or net == e.get("safety-net"):
+            return False
+        e.setdefault("safety-net-original", e.get("safety-net"))
+        e["safety-net"] = net
+        return True
 
     # ---- the live exit and safety net, kept in atm.json beside the planned ones ----
     def update_live(self, ticker):

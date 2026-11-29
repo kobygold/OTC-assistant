@@ -381,6 +381,8 @@ class Server:
         self.leader_tasks = []
         self.alert_index = {}                   # (main server) ticker -> the keys of its alerts (alerts/...)
         self.alert_rev = None                   # the shared data's rev the index was made at
+        self.net_index, self.net_rev = {}, None  # (main server) ticker -> its owned ATM trades' keys (atm/...)
+        self.net_since = {}                     # (trade, kind) -> since when a low volume is seen
         self.cluster_task = None
         self.version = app_version()
         self.too_old_told = set()               # (main server) the apps whose changes were refused as too old, logged once
@@ -1679,6 +1681,59 @@ class Server:
             if self.bot is not None and a.get("telegram", True):
                 self.bot.alert_fired(tail, a, now)
 
+    def check_nets(self, ticker):
+        """(main server) The ticker's ATM trades that own stocks against the Bid and the Level II bids, in the regular
+        session: the Bid at the trade's safety net or below, the bids there and above at most 1.2x its stocks, or
+        less than them (otc_alerts.net_warnings) - each told once (netwarn/...) to the account's phones, and in the
+        shared data for the apps (the Orders button)."""
+        if self.net_rev != self.store.rev:
+            index, owned = {}, set()
+            for key, it in self.store.items.items():
+                e = it.get("data")
+                if key.startswith("atm/") and otc_alerts.net_owned(e):
+                    index.setdefault(e.get("ticker"), []).append(key)
+                    owned.add(key[len("atm/"):])
+            self.net_index, self.net_rev = index, self.store.rev
+            gone = [key for key, it in self.store.items.items()      # a trade sold / canceled: its warnings away
+                    if key.startswith(otc_alerts.NET_PREFIX) and it.get("data") is not None
+                    and key[len(otc_alerts.NET_PREFIX):] not in owned]
+            for key in gone:
+                self.put_shared(key, None)
+        keys = self.net_index.get(ticker)
+        if not keys or not in_session():
+            return
+        bids, _ = merge_books((self.books.get(ticker) or {}).values())
+        bid = (self.l1.get(ticker) or {}).get("BID_PRICE") or (bids[0][1] if bids else None)
+        now = time.time()
+        for key in keys:
+            e = (self.store.items.get(key) or {}).get("data")
+            rest = key[len("atm/"):]
+            found = otc_alerts.net_warnings(e, bid, bids)
+            kinds = {k for k, _ in found}
+            for k in ("volume", "under"):       # (a low volume: seen for NET_HOLD_S first)
+                if k not in kinds:
+                    self.net_since.pop((rest, k), None)
+            found = [(k, text) for k, text in found
+                     if k == "price" or now - self.net_since.setdefault((rest, k), now) >= otc_alerts.NET_HOLD_S]
+            if not found:
+                continue
+            net, shares = otc_alerts.net_owned(e)
+            mark_key = otc_alerts.NET_PREFIX + rest
+            mark = (self.store.items.get(mark_key) or {}).get("data") or {}
+            told = set(mark.get("told") or []) if (mark.get("net"), mark.get("shares")) == (net, shares) else set()
+            new = [(k, text) for k, text in found if k not in told]
+            if not new:
+                continue
+            told |= {k for k, _ in new} | ({"volume"} if any(k == "under" for k, _ in new) else set())
+            texts = [text for _, text in new]
+            self.put_shared(mark_key, {"ticker": e.get("ticker"), "net": net, "shares": shares, "told": sorted(told),
+                                       "texts": texts, "at": now})
+            tail = rest.split("/")[0]
+            for text in texts:
+                self.event(f"Safety net: {text} (account ...{tail})")
+            if self.bot is not None:
+                self.bot.net_warning(tail, str(e.get("ticker") or ""), texts)
+
     # ---- orders sent by the main server (a sell from Telegram) ----
     async def place_sell(self, tail, ticker, shares, price):
         """A GTC limit sell of `shares` at `price` in the account (its last 3 digits), with this
@@ -2175,6 +2230,7 @@ class Server:
                 self.l1[key].update(changed)
                 if self.leader:
                     self.check_alerts(key)
+                    self.check_nets(key)
                 self.recorder.level1(key, changed, msg.get("timestamp"), full=self.l1[key])
                 self.broadcast({"type": "quote", "ticker": key, "q": dict(self.l1[key])},
                                [x for x in self.conns if x.sees(key)])
@@ -2189,6 +2245,8 @@ class Server:
             self.raw_books.setdefault(key, {})[service] = c
             self.recorder.book(key, service, c, c.get("BOOK_TIME") or msg.get("timestamp"))
             self.emit_book(key)
+            if self.leader:
+                self.check_nets(key)
             self.to_peers({"type": "l2", "s": service, "c": c, "t": msg.get("timestamp")},
                           [p for p in self.peers if p.sees(key)])
 
