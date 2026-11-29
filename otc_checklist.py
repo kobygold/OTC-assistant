@@ -3351,7 +3351,7 @@ class AtmTrades(QObject):
                 self.save_settings(self.settings)
         self.save()
         self.update_live(e["ticker"])
-        if self.take_live_net(e):       # the plan's safety net: the live one for the new amount and price
+        if side == "BUY" and self.take_live_net(e):     # a buy's safety net: the live one (a sell keeps it)
             self.save()
 
     def _replacement(self, e, side, old_id, shares):
@@ -3607,9 +3607,6 @@ class AtmTrades(QObject):
                      sell_time=now, sell_filled=0, note=message, sell_aon=bool(pending.get("aon")),
                      sell_shares=pending.get("shares"))
             e.pop("status", None)
-            if order_id:
-                self.update_live(e["ticker"])
-                self.take_live_net(e)       # the safety net now: the one its warnings go by (otc_alerts)
         self.save()
         self.changed.emit()
         if order_id:
@@ -3755,7 +3752,8 @@ class AtmTrades(QObject):
 
     @staticmethod
     def take_live_net(e):
-        """The trade's safety net: the live one (a buy / sell order sent or updated). Whether it changed."""
+        """The trade's safety net: the live one (a buy order sent or updated; a sell keeps the buy's, the one
+        its warnings go by: otc_alerts). Whether it changed."""
         net = e.get("safety-net-live")
         if net is None or net == e.get("safety-net"):
             return False
