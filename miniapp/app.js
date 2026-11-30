@@ -230,6 +230,13 @@ function fields(columns, cells, label, all, skip) {
 }
 
 // ---------------------------------------------------------------- Ticker card (view "card") ---
+// the Ticker tab's search: any ticker typed (the main server streams it while it's shown)
+const TICKER_TYPED = /^[A-Z][A-Z0-9.]{0,9}$/;
+function tickerSearch() {
+  return `<form class="filter tkSearch" id="tkForm" autocomplete="off"><label for="tkq" hidden>Ticker</label>` +
+    `<input id="tkq" type="search" enterkeyhint="go" autocapitalize="characters" autocorrect="off" spellcheck="false" ` +
+    `maxlength="10" placeholder="Search ticker" value="${esc(S.tkq || "")}"><button type="submit" class="acctChip">Open</button></form>`;
+}
 function renderCard(view) {
   if (!view) return `<div class="empty">Waiting for the ticker…</div>`;
   const q = view.quote || {}, ck = view.checklist || {};
@@ -726,14 +733,16 @@ function localSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* (pr
 
 function render() {
   const screen = document.getElementById("screen");
-  const typing = document.activeElement && document.activeElement.classList && document.activeElement.classList.contains("ckIn");
+  const typing = document.activeElement && document.activeElement.classList &&
+    (document.activeElement.classList.contains("ckIn") || document.activeElement.id === "tkq");
   if (typing || Z.g) { S.later = true; return; }       // (drawn once the box is left, or the chart let go)
   const v = (what) => S.views[what + "/" + S.account];
   let html;
   const card = S.ticker ? S.views["card/" + S.account + "/" + S.ticker] : null;
   if (S.tab === "favs") html = S.favSeg === "scan" ? renderScan(v("scan")) : renderFavs(v("favs"), S);
   else if (S.tab === "l2") html = S.ticker ? renderL2(card) : `<div class="soon">Open a ticker first (Favorites).</div>`;
-  else if (S.tab === "ticker") html = S.ticker ? renderCard(card) : `<div class="soon">Open a ticker first (Favorites).</div>`;
+  else if (S.tab === "ticker") html = tickerSearch() + (S.ticker ? renderCard(card)
+    : `<div class="soon">Search a ticker, or open one from Favorites.</div>`);
   else if (S.tab === "orders") html = renderOrders(v("orders"), S);
   else if (S.tab === "alerts") html = renderAlerts(v("alerts"));
   else if (S.tab === "news") {
@@ -1100,11 +1109,26 @@ function setup() {
   document.addEventListener("contextmenu", (e) => { if (e.target.closest && e.target.closest(".chartBox")) e.preventDefault(); });
   document.addEventListener("touchend", endGesture);
   document.addEventListener("touchcancel", endGesture);
-  document.addEventListener("input", (e) => { if (e.target.id === "flt") { S.filter = e.target.value; render(); } });
+  document.addEventListener("input", (e) => {
+    if (e.target.id === "flt") { S.filter = e.target.value; render(); }
+    if (e.target.id === "tkq") S.tkq = e.target.value;
+  });
+  // the Ticker tab's search: Enter / Open opens the ticker typed
+  document.addEventListener("submit", (e) => {
+    if (e.target.id !== "tkForm") return;
+    e.preventDefault();
+    const tk = (S.tkq || "").trim().toUpperCase();
+    if (!TICKER_TYPED.test(tk)) { toast(`Not a ticker: <b>${esc(tk || "(empty)")}</b>`); return; }
+    S.tkq = "";
+    if (document.activeElement) document.activeElement.blur();
+    S.later = false;
+    openTicker(tk);
+  });
   // a checklist box: Enter or leaving it sends the value (the desktop's box takes it: 12 -> 0.0012)
   document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.classList.contains("ckIn")) e.target.blur(); });
   document.addEventListener("focusout", (e) => {
     const b = e.target;
+    if (b.id === "tkq") { setTimeout(() => { if (S.later) { S.later = false; render(); } }, 0); return; }
     if (!b.classList || !b.classList.contains("ckIn")) return;
     if (b.value.trim() !== b.dataset.orig) { steppedDrop(b.dataset.key); startAct({ kind: "edit", ticker: S.ticker, key: b.dataset.key, what: "typed", box: Number(b.dataset.box), text: b.value.trim() }, true); }
     setTimeout(() => { if (S.later) { S.later = false; render(); } }, 0);
