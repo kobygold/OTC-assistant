@@ -123,6 +123,7 @@ button { font-family: inherit; color: inherit; }
 .box .x { color: var(--dim2); font-size: 15.5px; }
 .boxHead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
 .orderLine { font-size: 16px; color: var(--cyan); }
+.tradeResult { font-family: var(--mono); font-size: 18px; font-weight: 700; margin-top: 4px; text-align: left; }
 .fillsLine { display: block; width: 100%; text-align: left; margin: 4px 0 2px; padding: 0; border: none; background: none;
   font-size: 16px; color: #c9a0ff; }
 .fillsDay { font-size: 15.5px; padding: 5px 0; border-bottom: 1px solid var(--line); color: var(--text); }

@@ -255,7 +255,7 @@ function renderCard(view) {
     `<div class="box"><div class="lab">Ask</div><div class="num"><span style="color:${moveColor(view.moved.ask)}">${esc(fp(q.ask))}</span>` +
     ` <span class="x">x</span> ${q.ask_size != null ? Number(q.ask_size).toLocaleString("en-US") : "-"}</div></div></div>`;
   out += `<div class="box"><div class="boxHead"><b>${view.steps ? "ATM trade" : "No ATM trade"}</b>${stepsSvg(view.steps, 8, 24)}</div>` +
-    (ck.order_lines || []).map(l => `<div class="orderLine">${orderLine(l)}</div>`).join("") + `</div>`;
+    (ck.order_lines || []).map(l => `<div class="orderLine">${orderLine(l)}</div>`).join("") + resultLine(view.result) + `</div>`;
   out += renderHistory(view.history);
   out += renderNotes(view);
   out += `<div class="rowBtns" style="margin:0 0 8px"><button data-addalert="${esc(view.ticker)}" style="background:#1d2125;color:#e3b23c;border:1px solid #2c3136">🔔 Add alert</button></div>`;
@@ -659,6 +659,10 @@ const CAMERA = `<svg viewBox="0 0 32 32" width="20" height="20" fill="none" stro
   `<polyline points="10,9 12.5,5 19.5,5 22,9"/><circle cx="16" cy="18" r="5"/></svg>`;
 // a trade's line (the blue comments): its ✔ (all bought / sold) in green, as on the desktop - drawn as text (iOS
 // draws the bare character as a gray emoji, its color ignored)
+// the trade done: its profit / loss after the fees (green / red)
+function resultLine(r) {
+  return r ? `<div class="tradeResult" dir="ltr" style="color:${esc(r.c)}" data-tip="${esc(r.tip || "")}">${esc(r.t)}</div>` : "";
+}
 function orderLine(l) { return esc(l).replace(/✔/g, `<b class="okMark">✔︎</b>`); }
 // a price's + / − shown at once (the desktop's step: 0.0001 under $1, else 0.01), until the main server's app's
 // checklist answers with its own (a moment later); the amounts ($, shares) wait for it (their steps are its own)
@@ -705,6 +709,7 @@ function renderChecklist(view) {
     `<b class="ckTicker" dir="ltr">${esc(view.ticker || "")}</b>${riskBadge(view.risk, 20)}</span>` +
     `${ck.steps ? `<span class="ckSteps" dir="ltr">${stepsSvg(ck.steps, 8, 24)}</span>` : ""}</div>`;
   out += (ck.order_lines || []).map(l => `<div class="orderLine" dir="ltr">${orderLine(l)}</div>`).join("");
+  out += resultLine(view.result);
   // the volume at / past the entry and the exit (the desktop's): its lines; a tap, each day
   if (ck.fills) out += `<button class="fillsLine" dir="ltr" data-fills="1">${String(ck.fills.summary).split("\n").map(l => esc(l).replace("\u2713", '<span class="okMark">\u2713</span>').replace("\u2717", '<span class="badMark">\u2717</span>')).join("<br>")} ›</button>`;
   const mark = (r) => `<span class="mark${(r.mark || "").length > 1 ? " small" : ""}" style="color:${esc(r.mark_color)}">${MARK_SVG[r.mark] || esc(r.mark)}</span>`;

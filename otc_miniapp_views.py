@@ -635,8 +635,23 @@ class MiniViews(QObject):
             "book": {"bids": book(bids, "BID"), "asks": book(Level2Panel.diluters_first(asks, reloaders), "ASK"),
                      "note": note},
             "checklist": checklist_view(panel),
+            "result": self.result(panel.atm, e),
             "history": self.history(account, ticker),
             "notes": self.notes(account, ticker)}
+
+    @staticmethod
+    def result(atm, e):
+        """The trade's outcome once it's done (sold): {"t" ("Profit: +$12.34" / "Loss: -$5.00"), "c" (green / red),
+        "tip" (Schwab's breakdown)}, else None."""
+        from otc_trade import pl_lines, usd_signed
+        if not e or e.get("state") != "sold":
+            return None
+        full = atm.trade_pl(e)
+        pl = full["net"] if full else atm.profit(e)
+        if pl is None:
+            return None
+        return {"t": f"{'Profit' if pl >= 0 else 'Loss'}: {usd_signed(pl)}", "c": "#1db31d" if pl >= 0 else "#e0404f",
+                "tip": "\n".join(pl_lines(full)) if full else "After both fees (estimated)"}
 
     def notes(self, account, ticker):
         """The favorite's notes ({"fav": False} when it isn't one: notes are kept for favorites)."""
