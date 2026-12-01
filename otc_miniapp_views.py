@@ -643,7 +643,54 @@ class MiniViews(QObject):
         fav = self.favs_of(account).get(ticker)
         return {"fav": True, "text": fav.get("notes") or ""} if isinstance(fav, dict) else {"fav": False, "text": ""}
 
-    HISTORY_COLUMNS = ("Steps", "State", "Sent", "End", "Shares", "Entry", "Exit plan", "Exit actual", "P/L")
+    HISTORY_COLUMNS = ("Steps", "State", "Sent", "End", "Shares", "Entry", "Exit plan", "Exit actual", "Safety Net",
+                       "Plan profit", "Plan loss", "Ratio", "Fees", "P/L w/o fees", "P/L")
+    HISTORY_OWN = ("Plan profit", "Plan loss", "Ratio", "Fees", "P/L w/o fees")     # worked out here (not the table's)
+
+    def history_extra(self, e):
+        """A trade's fields the ATM Trades table hasn't: its plan (profit % to the exit planned, loss % to its safety
+        net, their ratio: as the checklist's, the fees left out), the fees so far (yellow) and the P/L without them
+        (sold: of the sale; owned: if the rest sold at the bid now)."""
+        from otc_trade import remaining, sell_fee, trade_fee, usd_signed
+        green, red, yellow = "#1db31d", "#e0404f", "#e3b23c"
+        out = {}
+        entry, exit_ = e.get("entry"), e.get("exit-original") or e.get("exit")
+        net = e.get("safety-net")
+        profit = (exit_ - entry) / entry * 100 if entry and exit_ else None
+        loss = (entry - net) / entry * 100 if entry and net is not None else None
+        ratio = profit / loss if profit is not None and loss else None
+        good = ratio is not None and ratio >= checklist.TARGETS["ratio"] - 1e-9
+        if profit is not None:
+            out["Plan profit"] = {"t": f"{profit:+.1f}%", "c": green if profit >= checklist.TARGETS["profit"] - 1e-9
+                                  else red, "b": 1, "tip": "(exit planned - entry) / entry, the fees left out"}
+        if loss is not None:
+            out["Plan loss"] = {"t": f"{loss:.1f}%", "c": green if good else red, "b": 1,
+                                "tip": "(entry - safety net) / entry, the fees left out"}
+        if ratio is not None:
+            out["Ratio"] = {"t": f"1:{ratio:.2f}", "c": green if good else red, "b": 1,
+                            "tip": f"profit % / loss %; at least 1:{checklist.TARGETS['ratio']:g}"}
+        atm = self.win.checklist.atm
+        pl = atm.trade_pl(e) if e.get("state") == "sold" else None
+        fee = trade_fee(e)
+        filled, got = e.get("filled") or 0, e.get("proceeds") or 0.0
+        if pl:
+            fees, gross = pl.get("fees") or 0.0, pl["sell_value"] - pl["buy_value"]
+        else:
+            fees = (fee if filled else 0.0) + (sell_fee(fee, got) if e.get("sold") else 0.0)
+            gross = None
+            if e.get("state") == "sold" and entry:
+                gross = got - filled * entry
+            elif filled and entry and e.get("state") != "canceled":
+                bid = ((atm.market.get(e.get("ticker"), {}) or {}).get("bid") or [None])[0]
+                if bid is not None:
+                    gross = got + remaining(e) * bid - filled * entry
+        if filled:
+            out["Fees"] = {"t": f"${fees:,.2f}", "c": yellow, "b": 1, "tip": "Schwab's commissions so far"}
+        if gross is not None:
+            out["P/L w/o fees"] = {"t": usd_signed(gross), "c": green if gross >= 0 else red, "b": 1,
+                                   "tip": "The P/L before the commissions" + ("" if e.get("state") == "sold" else
+                                                                              ": if the rest sold at the bid now")}
+        return out
 
     def history(self, account, ticker):
         """The ticker's ATM trades of the account, every period (the Monitor tab's ATM Trades rows, a hidden copy
@@ -665,6 +712,7 @@ class MiniViews(QObject):
             e = atm.find(eid) if eid else None
             if e and e.get("ticker") == ticker:         # (the filter holds the text: SMEV, not SMEVF too)
                 cells = {c: row["cells"].get(c) or {} for c in self.HISTORY_COLUMNS}
+                cells.update(self.history_extra(e))
                 for c, cell in cells.items():       # (not yet: "-", so every trade's fields stay in place)
                     if c != "Steps" and not cell.get("t"):
                         cells[c] = {"t": "-", "c": "#6c6c6c"}

@@ -259,7 +259,7 @@ function renderCard(view) {
   out += renderHistory(view.history);
   out += renderNotes(view);
   out += `<div class="rowBtns" style="margin:0 0 8px"><button data-addalert="${esc(view.ticker)}" style="background:#1d2125;color:#e3b23c;border:1px solid #2c3136">🔔 Add alert</button></div>`;
-  return out + `</div>`;
+  return out + `<div class="kbRoom"></div></div>`;     // (room to scroll the notes over the phone's keyboard)
 }
 // the favorite's notes (the desktop's Favorites Notes): saved when the box is left
 function renderNotes(view) {
@@ -847,7 +847,7 @@ function showAct() {
     return;
   }
   // the notes saved: a note that goes by itself
-  if (a && a.act.kind === "notes" && a.done && !(a.done.messages || []).length) { S.act = null; toast(`<b>✔ Notes saved</b>`); return; }
+  if (a && a.act.kind === "notes" && a.done && !(a.done.messages || []).length) { S.act = null; toast(`<b><span style="color:#1db31d">✔\uFE0E</span> Notes saved</b>`); return; }
   // a quiet change (the checklist's): its sheet stays, unless a dialog or a message comes
   if (a && a.quiet && !a.dialog && !(a.done && (a.done.messages || []).length)) { if (a.done) S.act = null; showEdit(); return; }
   // the scanner's buttons and filters: done without a word, the sheet closes (its page shows it)

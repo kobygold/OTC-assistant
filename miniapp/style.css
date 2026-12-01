@@ -58,6 +58,7 @@ button { font-family: inherit; color: inherit; }
   background: #1b1e21; color: var(--text); padding: 10px 12px; font: inherit; font-size: 16px; line-height: 1.4;
   outline: none; }
 .notesBox:focus { border-color: #4a525a; }
+.kbRoom { height: 50vh; }
 .histRow { border-top: 1px solid #4a525a; padding-top: 10px; margin-top: 10px; }
 .histRow .grid { padding: 4px 0 0; }
 .histTop { display: flex; align-items: center; gap: 10px; }
