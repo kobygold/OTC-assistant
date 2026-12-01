@@ -4830,6 +4830,10 @@ class ChecklistPanel(QWidget):
             color = MARKS[OK][1] if total >= 0 else MARKS[BAD][1]
             rich = rich.replace(html.escape(money), f"<span style='color: {color}; font-weight: bold'>"
                                                     f"{html.escape(money)}</span>", 1)
+            if pl:      # the fees: yellow
+                cost = html.escape(f"${pl['fees']:.2f}")
+                rich = rich.replace(f" after {cost} fees", f" after <span style='color: #e3b23c; font-weight: bold'>"
+                                                           f"{cost}</span> fees", 1)
         self.order_label.setText(rich)
         self.order_label.setVisible(bool(text))
         history = self.atm.history_text(e) if e else ""
