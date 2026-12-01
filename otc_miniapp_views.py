@@ -160,8 +160,11 @@ class MiniViews(QObject):
             return
         self.keys = {str(k) for k in msg.get("keys") or []}
         self.sent = {k: v for k, v in self.sent.items() if k in self.keys}
-        for account in [a for a in self.tables if a != "monitor" and f"trades/{a}" not in self.keys]:
+        for account in [a for a in self.tables if isinstance(a, str) and a != "monitor" and f"trades/{a}" not in self.keys]:
             self.tables.pop(account).deleteLater()
+        for key in [a for a in self.tables if isinstance(a, tuple)              # (a ticker's history: its card's)
+                    and not any(k.startswith(f"card/{a[1]}/") for k in self.keys)]:
+            self.tables.pop(key).deleteLater()
         if "monitor" in self.tables and not any(k.startswith("orders/") for k in self.keys):
             for t in self.tables.pop("monitor").values():
                 t.deleteLater()
@@ -631,7 +634,36 @@ class MiniViews(QObject):
             "steps": trade_steps(panel.atm.live_view(e)) if e else None,
             "book": {"bids": book(bids, "BID"), "asks": book(Level2Panel.diluters_first(asks, reloaders), "ASK"),
                      "note": note},
-            "checklist": checklist_view(panel)}
+            "checklist": checklist_view(panel),
+            "history": self.history(account, ticker)}
+
+    HISTORY_COLUMNS = ("Steps", "State", "Sent", "End", "Shares", "Entry", "Exit plan", "Exit actual", "P/L")
+
+    def history(self, account, ticker):
+        """The ticker's ATM trades of the account, every period (the Monitor tab's ATM Trades rows, a hidden copy
+        of it): {"columns", "rows": [{"id", "cells"}]}, as the desktop orders them (the open one first)."""
+        from otc_atm_trades import COLUMNS, AtmTable
+        atm = self.win.checklist.atm
+        key = ("history", account)
+        table = self.tables.get(key)
+        if table is None:
+            table = self.tables[key] = AtmTable(atm)
+            table.hide()
+            table.account = account
+            table.period_days = 0
+        table.ticker_filter = ticker
+        table.expanded = set()
+        table.rebuild()
+        rows = []
+        for row, eid in zip(table_rows(table, COLUMNS), table.ids):
+            e = atm.find(eid) if eid else None
+            if e and e.get("ticker") == ticker:         # (the filter holds the text: SMEV, not SMEVF too)
+                cells = {c: row["cells"].get(c) or {} for c in self.HISTORY_COLUMNS}
+                for c, cell in cells.items():       # (not yet: "-", so every trade's fields stay in place)
+                    if c != "Steps" and not cell.get("t"):
+                        cells[c] = {"t": "-", "c": "#6c6c6c"}
+                rows.append({"id": eid, "cells": cells})
+        return {"columns": list(self.HISTORY_COLUMNS), "rows": rows}
 
 
     # ---- a ticker's chart: the desktop's chart widget, drawn for the phone ----

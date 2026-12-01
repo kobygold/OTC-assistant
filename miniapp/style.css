@@ -53,6 +53,11 @@ button { font-family: inherit; color: inherit; }
 .tkSearch { padding: 10px 12px 0; }
 .tkSearch input { text-transform: uppercase; }
 .tkSearch input::placeholder { text-transform: none; }
+.histRow { border-top: 1px solid var(--line2); padding-top: 8px; margin-top: 8px; }
+.histRow .grid { padding: 4px 0 0; }
+.histTop { display: flex; align-items: center; gap: 10px; }
+.histTop .state { margin-left: 0; }
+.histPl { margin-left: auto; font-family: var(--mono); font-size: 15.5px; font-weight: 700; white-space: nowrap; }
 .favHead, .favRow { display: grid; grid-template-columns: 24px minmax(0, 1fr) 72px 44px 88px; column-gap: 8px; align-items: center; }
 .favHead { padding: 6px 16px; font-size: 14.5px; color: var(--dim); text-transform: uppercase; letter-spacing: 0.6px; }
 .favRow { width: 100%; min-height: 56px; padding: 6px 16px; border: none; border-bottom: 1px solid var(--line2);

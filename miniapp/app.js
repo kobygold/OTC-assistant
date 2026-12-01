@@ -254,8 +254,24 @@ function renderCard(view) {
     ` <span class="x">x</span> ${q.ask_size != null ? Number(q.ask_size).toLocaleString("en-US") : "-"}</div></div></div>`;
   out += `<div class="box"><div class="boxHead"><b>${view.steps ? "ATM trade" : "No ATM trade"}</b>${stepsSvg(view.steps, 8, 24)}</div>` +
     (ck.order_lines || []).map(l => `<div class="orderLine">${orderLine(l)}</div>`).join("") + `</div>`;
+  out += renderHistory(view.history);
   out += `<div class="rowBtns" style="margin:0 0 8px"><button data-addalert="${esc(view.ticker)}" style="background:#1d2125;color:#e3b23c;border:1px solid #2c3136">🔔 Add alert</button></div>`;
-  out += renderBook(view.book);
+  return out + `</div>`;
+}
+// the ticker's ATM trades (the desktop's ATM Trades rows, every period): each its steps, state and P/L, then the rest
+const HISTORY_TOP = new Set(["Steps", "State", "P/L"]);
+function renderHistory(h) {
+  if (!h) return "";
+  let out = `<div class="box"><div class="boxHead"><b>ATM trade History</b>` +
+    `<span class="l2note">${h.rows.length ? h.rows.length + (h.rows.length === 1 ? " trade" : " trades") : ""}</span></div>`;
+  if (!h.rows.length) return out + `<div class="dim">No ATM trades of this ticker yet.</div></div>`;
+  for (const r of h.rows) {
+    const c = r.cells, st = c.State || {}, pl = c["P/L"] || {};
+    out += `<div class="histRow"><div class="histTop">${stepsSvg((c.Steps || {}).steps, 6, 18)}` +
+      `<span class="state" style="color:${esc(st.c || "#fff")};background:${esc(st.bg || "transparent")}" data-tip="${esc(st.tip || "")}">${esc(st.t || "")}</span>` +
+      `<span class="histPl" style="color:${esc(pl.c || "#e6e9ec")}" data-tip="${esc(pl.tip || "")}">${esc(pl.t || "")}</span></div>` +
+      `<div class="grid">` + fields(h.columns, c, col => col, false, HISTORY_TOP) + `</div></div>`;
+  }
   return out + `</div>`;
 }
 function renderBook(book) {
