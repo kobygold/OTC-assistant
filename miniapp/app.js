@@ -663,7 +663,12 @@ const CAMERA = `<svg viewBox="0 0 32 32" width="20" height="20" fill="none" stro
 function resultLine(r) {
   return r ? `<div class="tradeResult" dir="ltr" style="color:${esc(r.c)}" data-tip="${esc(r.tip || "")}">${esc(r.t)}</div>` : "";
 }
-function orderLine(l) { return esc(l).replace(/✔/g, `<b class="okMark">✔︎</b>`); }
+function orderLine(l) {
+  return esc(l).replace(/✔/g, `<b class="okMark">✔︎</b>`)
+    // a sold trade's line ("Sold 5,750: +$6.29 after $20.85 fees"): the result green / red, the fees yellow
+    .replace(/^(Sold [\d,]+: )([+-]\$[\d,.]+)( after )(\$[\d,.]+)/, (_m, a, pl, b, fees) =>
+      `${a}<b style="color:${pl[0] === "-" ? "#e0404f" : "#1db31d"}">${pl}</b>${b}<b style="color:#e3b23c">${fees}</b>`);
+}
 // a price's + / − shown at once (the desktop's step: 0.0001 under $1, else 0.01), until the main server's app's
 // checklist answers with its own (a moment later); the amounts ($, shares) wait for it (their steps are its own)
 const STEP_KEYS = new Set(["entry", "exit", "stop"]), STEP_SHOWN_MS = 4000;
