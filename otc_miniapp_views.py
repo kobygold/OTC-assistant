@@ -654,7 +654,7 @@ class MiniViews(QObject):
         table.ticker_filter = ticker
         table.expanded = set()
         table.rebuild()
-        rows = []
+        rows, latest = [], None
         for row, eid in zip(table_rows(table, COLUMNS), table.ids):
             e = atm.find(eid) if eid else None
             if e and e.get("ticker") == ticker:         # (the filter holds the text: SMEV, not SMEVF too)
@@ -663,7 +663,12 @@ class MiniViews(QObject):
                     if c != "Steps" and not cell.get("t"):
                         cells[c] = {"t": "-", "c": "#6c6c6c"}
                 rows.append({"id": eid, "cells": cells})
-        return {"columns": list(self.HISTORY_COLUMNS), "rows": rows}
+                if latest is None or str(e.get("time") or "") > latest[0]:
+                    latest = (str(e.get("time") or ""), cells)
+        # the newest trade's steps and state: the circles beside the ticker's name
+        top = None if latest is None else {"steps": (latest[1].get("Steps") or {}).get("steps"),
+                                           "state": (latest[1].get("State") or {}).get("t", "")}
+        return {"columns": list(self.HISTORY_COLUMNS), "rows": rows, "latest": top}
 
 
     # ---- a ticker's chart: the desktop's chart widget, drawn for the phone ----

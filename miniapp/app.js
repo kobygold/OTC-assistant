@@ -243,7 +243,9 @@ function renderCard(view) {
   const chg = q.last != null && q.close ? q.last - q.close : null;
   const chgColor = chg > 0 ? "#1db31d" : chg < 0 ? "#e0404f" : "#9aa3ad";
   let out = `<div class="cardPage">`;
-  out += `<div class="priceRow"><div><div class="bigTk">${esc(view.ticker)} ${riskBadge(view.risk, 18)}</div>` +
+  const last = (view.history || {}).latest;      // (its newest ATM trade's steps, if it had one)
+  out += `<div class="priceRow"><div><div class="bigTk">${esc(view.ticker)} ${riskBadge(view.risk, 18)}` +
+    (last && last.steps ? `<span class="tkSteps" data-tip="${esc("Its latest ATM trade: " + (last.state || ""))}">${stepsSvg(last.steps, 6, 18)}</span>` : "") + `</div>` +
     `<div class="bigPrice" style="color:${moveColor(view.moved.last)}">${esc(fp(q.last))}` +
     (chg != null ? ` <span style="color:${chgColor}">${esc(fchg(chg))} ${(chg / q.close * 100).toFixed(2)}%</span>` : "") + `</div></div>` +
     `<div class="vol">Vol ${q.volume != null ? Number(q.volume).toLocaleString("en-US") : "-"}</div></div>`;

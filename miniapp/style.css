@@ -53,6 +53,7 @@ button { font-family: inherit; color: inherit; }
 .tkSearch { padding: 10px 12px 0; }
 .tkSearch input { text-transform: uppercase; }
 .tkSearch input::placeholder { text-transform: none; }
+.tkSteps { display: inline-flex; vertical-align: middle; margin-left: 8px; }
 .histRow { border-top: 1px solid var(--line2); padding-top: 8px; margin-top: 8px; }
 .histRow .grid { padding: 4px 0 0; }
 .histTop { display: flex; align-items: center; gap: 10px; }
