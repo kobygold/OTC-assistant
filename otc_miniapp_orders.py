@@ -322,6 +322,31 @@ class MiniOrders(QObject):
                       "messages": [{"icon": "error", "title": "Not sent", "text": f"{type(e).__name__}: {e}"}]}
         self.win.server.send({"type": "mini_result", "req": msg.get("req"), "result": result})
 
+    def save_notes(self, account, act):
+        """The Ticker tab's Notes box: the favorite's notes (the Favorites tab's Notes, the Mini Favorites' box),
+        of the phone's account (shared)."""
+        from otc_miniapp import TICKER
+        w = self.win
+        ticker, text = str(act.get("ticker") or ""), str(act.get("text") or "")[:4000].strip()
+        if not TICKER.fullmatch(ticker):
+            return self.note("No ticker.", "Notes")
+        if account == w.shared_account() or not getattr(w, "shared_imported", False):
+            if ticker not in w.favs:
+                return self.note(f"{ticker} isn't one of the favorites: notes are kept for favorites.", "Notes")
+            w.on_side_notes(ticker, text)
+            w.update_fav_side()
+        else:
+            key = f"favorites/{account}/{ticker}"
+            fav = w.shared.get(f"favorites/{account}/").get(ticker)
+            if not isinstance(fav, dict):
+                return self.note(f"{ticker} isn't one of ...{account}'s favorites: notes are kept for favorites.",
+                                 "Notes")
+            fav = {k: v for k, v in fav.items() if k != "notes"}
+            w.shared.put(key, dict(fav, notes=text) if text else fav)
+        self.views.sent.clear()
+        QTimer.singleShot(0, self.views.tick)
+        return {"state": "done", "sent": False, "changed": True, "what": "Notes", "messages": [], "nothing": True}
+
     @staticmethod
     def note(text, title="Orders", icon="warning"):
         return {"state": "done", "sent": False, "messages": [{"icon": icon, "title": title, "text": text}]}
@@ -336,6 +361,8 @@ class MiniOrders(QObject):
             text = self.views.screenshot(account, act.get("ticker"), act.get("range"))
             return {"state": "done", "sent": False, "what": "Screenshot",
                     "messages": [{"icon": "info", "title": "Screenshot", "text": text}]}
+        if act.get("kind") == "notes":          # a favorite's notes: no order
+            return self.save_notes(account, act)
         if account != atm.chosen_account():
             return self.note(f"Orders from the phone go to the account chosen on the main server's app "
                              f"(...{atm.chosen_account()}): choose ...{account} there first.")

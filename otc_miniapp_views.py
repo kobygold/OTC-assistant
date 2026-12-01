@@ -635,7 +635,13 @@ class MiniViews(QObject):
             "book": {"bids": book(bids, "BID"), "asks": book(Level2Panel.diluters_first(asks, reloaders), "ASK"),
                      "note": note},
             "checklist": checklist_view(panel),
-            "history": self.history(account, ticker)}
+            "history": self.history(account, ticker),
+            "notes": self.notes(account, ticker)}
+
+    def notes(self, account, ticker):
+        """The favorite's notes ({"fav": False} when it isn't one: notes are kept for favorites)."""
+        fav = self.favs_of(account).get(ticker)
+        return {"fav": True, "text": fav.get("notes") or ""} if isinstance(fav, dict) else {"fav": False, "text": ""}
 
     HISTORY_COLUMNS = ("Steps", "State", "Sent", "End", "Shares", "Entry", "Exit plan", "Exit actual", "P/L")
 

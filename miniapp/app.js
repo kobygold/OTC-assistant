@@ -257,8 +257,17 @@ function renderCard(view) {
   out += `<div class="box"><div class="boxHead"><b>${view.steps ? "ATM trade" : "No ATM trade"}</b>${stepsSvg(view.steps, 8, 24)}</div>` +
     (ck.order_lines || []).map(l => `<div class="orderLine">${orderLine(l)}</div>`).join("") + `</div>`;
   out += renderHistory(view.history);
+  out += renderNotes(view);
   out += `<div class="rowBtns" style="margin:0 0 8px"><button data-addalert="${esc(view.ticker)}" style="background:#1d2125;color:#e3b23c;border:1px solid #2c3136">🔔 Add alert</button></div>`;
   return out + `</div>`;
+}
+// the favorite's notes (the desktop's Favorites Notes): saved when the box is left
+function renderNotes(view) {
+  const n = view.notes;
+  if (!n) return "";
+  if (!n.fav) return `<div class="box"><div class="boxHead"><b>Notes</b></div><div class="dim">Notes are kept for favorites: add ${esc(view.ticker)} to the Favorites first.</div></div>`;
+  return `<div class="box"><div class="boxHead"><b>Notes</b><span class="l2note">Saved when you leave the box</span></div>` +
+    `<textarea id="notesBox" class="notesBox" rows="4" data-ticker-notes="${esc(view.ticker)}" data-orig="${esc(n.text)}" placeholder="Notes of this favorite...">${esc(n.text)}</textarea></div>`;
 }
 // the ticker's ATM trades (the desktop's ATM Trades rows, every period): each its steps, state and P/L, then the rest
 const HISTORY_TOP = new Set(["Steps", "State", "P/L"]);
@@ -752,7 +761,7 @@ function localSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* (pr
 function render() {
   const screen = document.getElementById("screen");
   const typing = document.activeElement && document.activeElement.classList &&
-    (document.activeElement.classList.contains("ckIn") || document.activeElement.id === "tkq");
+    (document.activeElement.classList.contains("ckIn") || document.activeElement.id === "tkq" || document.activeElement.id === "notesBox");
   if (typing || Z.g) { S.later = true; return; }       // (drawn once the box is left, or the chart let go)
   const v = (what) => S.views[what + "/" + S.account];
   let html;
@@ -837,6 +846,8 @@ function showAct() {
     toast(`<b>✔ Sent to Schwab</b><div>${esc((a.done.what || "").replace(/[?]$/, ""))}</div>`);
     return;
   }
+  // the notes saved: a note that goes by itself
+  if (a && a.act.kind === "notes" && a.done && !(a.done.messages || []).length) { S.act = null; toast(`<b>✔ Notes saved</b>`); return; }
   // a quiet change (the checklist's): its sheet stays, unless a dialog or a message comes
   if (a && a.quiet && !a.dialog && !(a.done && (a.done.messages || []).length)) { if (a.done) S.act = null; showEdit(); return; }
   // the scanner's buttons and filters: done without a word, the sheet closes (its page shows it)
@@ -1147,6 +1158,11 @@ function setup() {
   document.addEventListener("focusout", (e) => {
     const b = e.target;
     if (b.id === "tkq") { setTimeout(() => { if (S.later) { S.later = false; render(); } }, 0); return; }
+    if (b.id === "notesBox") {      // the notes: saved when the box is left (changed)
+      if (b.value.trim() !== b.dataset.orig.trim()) startAct({ kind: "notes", ticker: b.dataset.tickerNotes, text: b.value.trim() }, true);
+      setTimeout(() => { if (S.later) { S.later = false; render(); } }, 0);
+      return;
+    }
     if (!b.classList || !b.classList.contains("ckIn")) return;
     if (b.value.trim() !== b.dataset.orig) { steppedDrop(b.dataset.key); startAct({ kind: "edit", ticker: S.ticker, key: b.dataset.key, what: "typed", box: Number(b.dataset.box), text: b.value.trim() }, true); }
     setTimeout(() => { if (S.later) { S.later = false; render(); } }, 0);
