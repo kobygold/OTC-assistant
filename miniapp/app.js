@@ -52,7 +52,7 @@ function fchg(v) { const a = Math.abs(v); return (v < 0 ? "-" : "+") + (a && a <
 function moveColor(m) { return m > 0 ? "#1db31d" : m < 0 ? "#e0404f" : "#e3b23c"; }
 
 // the 4 steps as the desktop draws them: green with a check (done), half yellow (partly), empty (to do)
-function stepsSvg(steps, r, gap) {
+function stepsSvg(steps, r, gap, off) {     // (off: a canceled trade's - its ✔ in gray)
   if (!steps) return "";
   const cy = r + 1.5, w = Math.round(2 * r + 3 + 3 * gap), h = Math.round(2 * r + 3);
   const names = ["Buy sent", "Bought", "Sell sent", "Sold"];
@@ -61,7 +61,8 @@ function stepsSvg(steps, r, gap) {
     `<line x1="${r + 1.5}" y1="${cy}" x2="${r + 1.5 + 3 * gap}" y2="${cy}" stroke="#3a4046" stroke-width="2"/>`;
   steps.forEach((s, i) => {
     const cx = r + 1.5 + i * gap, c = (dx, dy) => (cx + dx * r).toFixed(1) + " " + (cy + dy * r).toFixed(1);
-    out += `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${s === DONE ? "#1db31d" : "#1b1f24"}" stroke="${s === DONE ? "#1db31d" : s === HALF ? "#e3b23c" : "#4a525b"}" stroke-width="1.5"/>`;
+    const g = off ? "#7a8088" : "#1db31d";
+    out += `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${s === DONE ? g : "#1b1f24"}" stroke="${s === DONE ? g : s === HALF ? "#e3b23c" : "#4a525b"}" stroke-width="1.5"/>`;
     if (s === HALF) out += `<path d="M${c(0, -1)} A${r} ${r} 0 0 0 ${c(0, 1)} Z" fill="#e3b23c"/>`;
     if (s === DONE) out += `<path d="M${c(-0.45, 0.02)} L${c(-0.12, 0.36)} L${c(0.48, -0.32)}" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`;
   });
@@ -199,7 +200,7 @@ function renderTrades(view, st) {
     const c = g.trade.cells, open = !!(st.open || {})[g.trade.id];
     const stc = c.State || {};
     out += `<div class="card"><div class="cardTop" data-ticker="${esc(g.trade.ticker)}"><span class="tk" style="color:${esc((c.Ticker || {}).c || "#e3b23c")}">${esc((c.Ticker || {}).t || g.trade.ticker)}</span>` +
-      stepsSvg((c.Steps || {}).steps, 6, 18) +
+      stepsSvg((c.Steps || {}).steps, 6, 18, (c.Steps || {}).off) +
       `<span class="state" style="color:${esc(stc.c || "#fff")};background:${esc(stc.bg || "transparent")}" data-tip="${esc(stc.tip || "")}">${esc(stc.t || "")}</span></div>` +
       `<div class="grid">` + fields(view.columns, c, col => col) + `</div>`;
     if (g.orders.length) {
@@ -245,7 +246,7 @@ function renderCard(view) {
   let out = `<div class="cardPage">`;
   const last = (view.history || {}).latest;      // (its newest ATM trade's steps, if it had one)
   out += `<div class="priceRow"><div><div class="bigTk">${esc(view.ticker)} ${riskBadge(view.risk, 18)}` +
-    (last && last.steps ? `<span class="tkSteps" data-tip="${esc("Its latest ATM trade: " + (last.state || ""))}">${stepsSvg(last.steps, 10, 26)}</span>` : "") + `</div>` +
+    (last && last.steps ? `<span class="tkSteps" data-tip="${esc("Its latest ATM trade: " + (last.state || ""))}">${stepsSvg(last.steps, 10, 26, last.off)}</span>` : "") + `</div>` +
     `<div class="bigPrice" style="color:${moveColor(view.moved.last)}">${esc(fp(q.last))}` +
     (chg != null ? ` <span style="color:${chgColor}">${esc(fchg(chg))} ${(chg / q.close * 100).toFixed(2)}%</span>` : "") + `</div></div>` +
     `<div class="vol">Vol ${q.volume != null ? Number(q.volume).toLocaleString("en-US") : "-"}</div></div>`;
@@ -280,7 +281,7 @@ function renderHistory(h) {
   if (!h.rows.length) return out + `<div class="dim">No ATM trades of this ticker yet.</div></div>`;
   for (const r of h.rows) {
     const c = r.cells, st = c.State || {}, pl = c["P/L"] || {};
-    out += `<div class="histRow"><div class="histTop">${stepsSvg((c.Steps || {}).steps, 6, 18)}` +
+    out += `<div class="histRow"><div class="histTop">${stepsSvg((c.Steps || {}).steps, 6, 18, (c.Steps || {}).off)}` +
       `<span class="state" style="color:${esc(st.c || "#fff")};background:${esc(st.bg || "transparent")}">${esc(st.t || "")}</span>` +
       `<span class="histPl" style="color:${esc(pl.c || "#e6e9ec")}">${esc(pl.t || "")}</span></div>` +
       `<div class="grid">` + fields(h.columns, untipped(c), col => col, false, HISTORY_TOP) + `</div></div>`;

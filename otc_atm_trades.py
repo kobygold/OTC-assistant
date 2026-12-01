@@ -245,6 +245,9 @@ PICKED_FILL = QColor(90, 150, 255, 55)     # the Monitor tab's tables: the click
 PICKED_LINE = QColor(120, 170, 255)
 
 
+STEPS_OFF_ROLE = Qt.ItemDataRole.UserRole + 2   # the Steps cell: a canceled trade's (its ✔ gray)
+
+
 class StepsDelegate(QStyledItemDelegate):
     """The Steps cell: the trade's 4 steps drawn (otc_checklist.paint_steps; the item's UserRole holds
     them, [DONE / HALF / TODO] x 4)."""
@@ -256,7 +259,7 @@ class StepsDelegate(QStyledItemDelegate):
         steps = index.data(Qt.ItemDataRole.UserRole)
         if not steps:
             return super().paint(p, option, index)
-        paint_steps(p, option.rect, steps)
+        paint_steps(p, option.rect, steps, off=bool(index.data(STEPS_OFF_ROLE)))
 
 
 class SortMixin:
@@ -640,6 +643,7 @@ class AtmTable(SortMixin, QTableWidget):
         steps = trade_steps(live)
         item = self.cell(row, COL["Steps"], "", tip=steps_tip(live, steps))
         item.setData(Qt.ItemDataRole.UserRole, steps)
+        item.setData(STEPS_OFF_ROLE, state == "canceled")
         # the words only: the Steps column beside it shows which step it is
         short = name.split(": ", 1)[1] if name.startswith("Step ") and ": " in name else name
         self.cell(row, COL["State"], short + (" ..." if busy else ""), fg,

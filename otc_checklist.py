@@ -1746,9 +1746,13 @@ STEP_GREEN, STEP_YELLOW, STEP_GRAY = "#1db31d", "#e3b23c", "#5a6068"
 STEP_R, STEP_GAP = 8, 26        # the circles' radius, the distance between their centres
 
 
-def paint_steps(p, rect, steps, r=STEP_R, gap=STEP_GAP):
+STEP_OFF = "#7a8088"     # a canceled trade's steps done: a white ✔ in gray
+
+
+def paint_steps(p, rect, steps, r=STEP_R, gap=STEP_GAP, off=False):
     """An ATM trade's 4 steps in rect: circles joined by a line, a green ✔ in each step done, a yellow
-    half for one partly done, empty gray for the rest (steps: [DONE / HALF / TODO] x 4)."""
+    half for one partly done, empty gray for the rest (steps: [DONE / HALF / TODO] x 4). off: a canceled trade's
+    (its ✔ in gray)."""
     from PyQt6.QtCore import QPointF, QRectF
     from PyQt6.QtGui import QPainter, QPainterPath, QPen
     p.save()
@@ -1763,8 +1767,8 @@ def paint_steps(p, rect, steps, r=STEP_R, gap=STEP_GAP):
     for c, st in zip(centres, steps):
         circle = QRectF(c.x() - r, c.y() - r, 2 * r, 2 * r)
         if st == DONE:
-            p.setPen(QPen(QColor(STEP_GREEN), 1.5))
-            p.setBrush(QColor(STEP_GREEN))
+            p.setPen(QPen(QColor(STEP_OFF if off else STEP_GREEN), 1.5))
+            p.setBrush(QColor(STEP_OFF if off else STEP_GREEN))
             p.drawEllipse(circle)
             tick = QPainterPath(QPointF(c.x() - r * 0.45, c.y()))
             tick.lineTo(QPointF(c.x() - r * 0.1, c.y() + r * 0.38))

@@ -76,6 +76,8 @@ def table_rows(table, columns):
             steps = item.data(Qt.ItemDataRole.UserRole)
             if isinstance(steps, list) and len(steps) == 4 and all(isinstance(x, str) for x in steps):
                 cell["steps"] = steps
+                if item.data(Qt.ItemDataRole.UserRole + 2) is True:     # (a canceled trade's: its ✔ gray)
+                    cell["off"] = 1
             if len(cell) > 1 or cell["t"]:
                 cells[title] = cell
         rows.append({"cells": cells})
@@ -736,6 +738,7 @@ class MiniViews(QObject):
                     latest = (str(e.get("time") or ""), cells)
         # the newest trade's steps and state: the circles beside the ticker's name
         top = None if latest is None else {"steps": (latest[1].get("Steps") or {}).get("steps"),
+                                           "off": (latest[1].get("Steps") or {}).get("off"),
                                            "state": (latest[1].get("State") or {}).get("t", "")}
         return {"columns": list(self.HISTORY_COLUMNS), "rows": rows, "latest": top}
 
