@@ -271,6 +271,8 @@ function renderNotes(view) {
 }
 // the ticker's ATM trades (the desktop's ATM Trades rows, every period): each its steps, state and P/L, then the rest
 const HISTORY_TOP = new Set(["Steps", "State", "P/L"]);
+// (the history: no tooltips - a tap does nothing)
+const untipped = cells => Object.fromEntries(Object.entries(cells).map(([k, v]) => [k, Object.assign({}, v, { tip: "" })]));
 function renderHistory(h) {
   if (!h) return "";
   let out = `<div class="box"><div class="boxHead"><b>ATM trade History</b>` +
@@ -279,9 +281,9 @@ function renderHistory(h) {
   for (const r of h.rows) {
     const c = r.cells, st = c.State || {}, pl = c["P/L"] || {};
     out += `<div class="histRow"><div class="histTop">${stepsSvg((c.Steps || {}).steps, 6, 18)}` +
-      `<span class="state" style="color:${esc(st.c || "#fff")};background:${esc(st.bg || "transparent")}" data-tip="${esc(st.tip || "")}">${esc(st.t || "")}</span>` +
-      `<span class="histPl" style="color:${esc(pl.c || "#e6e9ec")}" data-tip="${esc(pl.tip || "")}">${esc(pl.t || "")}</span></div>` +
-      `<div class="grid">` + fields(h.columns, c, col => col, false, HISTORY_TOP) + `</div></div>`;
+      `<span class="state" style="color:${esc(st.c || "#fff")};background:${esc(st.bg || "transparent")}">${esc(st.t || "")}</span>` +
+      `<span class="histPl" style="color:${esc(pl.c || "#e6e9ec")}">${esc(pl.t || "")}</span></div>` +
+      `<div class="grid">` + fields(h.columns, untipped(c), col => col, false, HISTORY_TOP) + `</div></div>`;
   }
   return out + `</div>`;
 }
@@ -290,7 +292,7 @@ function renderBook(book) {
   // the sign column: the checklist's safety net (a pillow), the market maker's sign; twice as wide only while a
   // row has both
   const pillow = n => `<svg width="11" height="11" viewBox="0 0 12 12" role="img" aria-label="${esc(n.tip)}"><path d="M0.6 1.2Q6 3 11.4 1.2Q9.9 6 11.4 10.8Q6 9 0.6 10.8Q2.1 6 0.6 1.2Z" fill="${esc(n.color)}" stroke="rgba(0,0,0,.35)" stroke-width="0.6"/></svg>`;
-  const side = (rows, ask) => rows.slice(0, 12).map(r => `<div class="l2row${r.mine ? " mine" : ""}" style="background:${esc(r.bg)};color:${esc(r.fg || "#e3b23c")}"${r.tip || r.net ? ` data-tip="${esc([r.net && r.net.tip, r.tip || (r.net && r.sign && r.sign.tip)].filter(Boolean).join("\n\n"))}"` : ""}>` +
+  const side = (rows, ask) => rows.slice(0, 12).map(r => `<div class="l2row${r.mine ? " mine" : ""}" style="background:${esc(r.bg)};color:${esc(r.fg || "#e3b23c")}"${r.tip || r.net || r.sign ? ` data-tip="${esc([r.net && r.net.tip, r.tip || (r.sign && r.sign.tip)].filter(Boolean).join("\n\n"))}"` : ""}>` +
     (`<span class="sign">${r.net ? pillow(r.net) : ""}${r.sign ? `<svg width="11" height="11" viewBox="0 0 12 12" role="img" aria-label="${esc(r.sign.tip)}"><circle cx="6" cy="6" r="4.6" fill="${esc(r.sign.color)}" stroke="${esc(r.sign.ring || r.sign.color)}" stroke-width="1.6"/></svg>` : ""}</span>`) +
     `<span class="mm">${esc(r.mm)}</span><span class="p">${esc(r.price)}</span><span class="s" style="color:${r.trend > 0 ? "#1db31d" : r.trend < 0 ? "#e0404f" : esc(r.fg || "#e3b23c")}">${esc(r.size)}</span></div>`).join("");
   // (bookWide: edge to edge, the two sides close together - room for big sizes; the Level II tab and the Ticker's)
