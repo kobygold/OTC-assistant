@@ -51,7 +51,8 @@ from PyQt6.QtWidgets import (
 
 import otc_alerts
 import otc_atm as atm
-from otc_alert_dialog import AlertDialog, AlertsDialog, AlertsTree, TickerAlerts, alert_sort_key
+from otc_alert_dialog import (AlertDialog, AlertsDialog, AlertsTree, RearmDialog, TickerAlerts, alert_sort_key,
+                              fired_button)
 from otc_atm_trades import ORDER_SHOW, AtmTable, PositionsTable, SchwabOrdersTable
 import otc_checklist as checklist
 from otc_trade import STEP_NAMES, current_exit, steps_score, trade_steps
@@ -69,7 +70,7 @@ from otc_update import Updater
 from otc_server_link import ServerLink, SharedData, set_link
 
 APP_NAME = "OTC Assistant"
-APP_VERSION = "2.7.314"
+APP_VERSION = "2.7.315"
 
 APP_DIR = Path(__file__).resolve().parent
 ORDER_LOG = APP_DIR / "order_log.txt"   # the Monitor tab's Order Log, kept between runs (this computer's)
@@ -1509,8 +1510,9 @@ class MainWindow(QMainWindow):
         self.bottom_tabs.setTabToolTip(1, "The chart's ticker's news (the News Telegram Bot's channel, months of it)")
         self.bottom_tabs.setTabToolTip(2, "The chart's ticker's alerts (the chosen account's), by type")
         self.ticker_alerts = TickerAlerts(lambda t: self.add_alert_for(t, "price", self.alert_quote(t).get("last")
-                                                                       or 0.0), self.edit_alert, self.rearm_alert,
-                                          self.clear_alert, self.open_chart_of, self.clear_ticker_alerts)
+                                                                       or 0.0), self.edit_alert, self.reenable_alert,
+                                          self.clear_alert, self.open_chart_of, self.clear_ticker_alerts,
+                                          lambda t: self.clear_fired_alerts(lambda a: a.get("ticker") == t, t))
         self.bottom_tabs.setDrawBase(False)
         self.bottom_tabs.setStyleSheet("QTabBar::tab { padding: 8px 2px; min-height: 60px; } "
                                        "QTabBar::tab:selected { background: #2a3440; color: #ffffff; font-weight: bold; }")
@@ -3555,9 +3557,18 @@ class MainWindow(QMainWindow):
         # the alerts of the chosen account: a line per ticker, its alerts under it (by type)
         alerts_box = self.alerts_box = QGroupBox("Alerts")
         alay = QVBoxLayout(alerts_box)
-        self.alerts_tree = AlertsTree(self.edit_alert, self.rearm_alert, self.clear_alert, self.open_chart_of,
+        self.alerts_tree = AlertsTree(self.edit_alert, self.reenable_alert, self.clear_alert, self.open_chart_of,
                                       grouped=True, fit=True, clear_all=self.clear_ticker_alerts)
         alay.addWidget(self.alerts_tree)
+        # (the tickers shown: with the filter)
+        self.alerts_fired_btn = fired_button(lambda: self.clear_fired_alerts(
+            lambda a: self.monitor_filter.text().strip().upper() in str(a.get("ticker", "")).upper()))
+        fired_row = QWidget()       # (a widget: folded with the section)
+        frow = QHBoxLayout(fired_row)
+        frow.setContentsMargins(0, 0, 0, 0)
+        frow.addWidget(self.alerts_fired_btn)
+        frow.addStretch()
+        alay.addWidget(fired_row)
         alerts_note = QLabel("The chosen account's alerts, on all your computers. Double-click a ticker for its chart, "
                              "an alert to edit it; right-click for more.")
         alerts_note.setStyleSheet("color: #8a8a8a;")
@@ -5518,11 +5529,43 @@ class MainWindow(QMainWindow):
         self.alerts_refresh()
         self.notify(f"{ticker}: {n} alert{'s' if n != 1 else ''} cleared", 6000)
 
-    def rearm_alert(self, alert_id):
+    def clear_fired_alerts(self, match, ticker=""):
+        """Clear all fired: the fired alerts (the chosen account's) that match (a ticker's, or the Monitor tab's
+        filter) deleted, asked first."""
+        fired = [a for a in self.alerts() if a.get("state") == "triggered" and a.get("id") and match(a)]
+        if not fired:
+            return
+        n = len(fired)
+        what = f"{n} fired alert{'s' if n != 1 else ''}" + (f" of {ticker}" if ticker else "")
+        lines = [f"{a.get('ticker', '')} {otc_alerts.describe(a)}" for a in
+                 sorted(fired, key=lambda a: (a.get("ticker", ""), alert_sort_key(a)))]
+        if QMessageBox.question(self, "Clear all fired", f"Clear all {what}?\n\n" + "\n".join(lines[:30])
+                                + (f"\n... and {n - 30} more" if n > 30 else "")) != QMessageBox.StandardButton.Yes:
+            return
+        for a in fired:
+            self.shared.put(f"{otc_alerts.PREFIX}{self.shared_account()}/{a['id']}", None)
+        self.alerts_refresh()
+        self.notify(f"{what[0].upper()}{what[1:]} cleared", 6000)
+
+    def reenable_alert(self, alert_id):
+        """A fired alert's Re-enable: its value asked (its own to start with), then on again."""
+        a = self.alert(alert_id)
+        if a is None or a.get("state") == "active":
+            return
+        dlg = RearmDialog(self, a, self.alert_quote(a.get("ticker")), a.get("avg_volume") or
+                          (self.avg_volume(a["ticker"]) if a.get("field") == "volume" else None))
+        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.value:
+            self.rearm_alert(alert_id, dlg.value)
+            self.notify(f"Alert on again: {a.get('ticker')} {otc_alerts.describe(dict(a, value=dlg.value))}", 6000)
+
+    def rearm_alert(self, alert_id, value=None):
+        """A fired alert on again (value: a new one, else its own)."""
         a = self.alert(alert_id)
         if a is not None and a.get("state") != "active":
             new = {k: v for k, v in a.items() if k not in ("triggered_at", "triggered_value")}
             new["state"] = "active"
+            if value:
+                new["value"] = value
             if new["field"] == "volume":
                 new["avg_volume"] = self.avg_volume(a["ticker"]) or a.get("avg_volume")
             self.put_alert(new)
@@ -5548,7 +5591,10 @@ class MainWindow(QMainWindow):
     def show_alerts_tree(self):
         """The Monitor tab's Alerts: the chosen account's, per ticker (with its ticker filter)."""
         if getattr(self, "alerts_tree", None) is not None:
-            self.alerts_tree.show_alerts(self.alerts(), self.monitor_filter.text())
+            flt = self.monitor_filter.text().strip().upper()
+            self.alerts_tree.show_alerts(self.alerts(), flt)
+            self.alerts_fired_btn.setEnabled(any(a.get("state") == "triggered" and flt in str(a.get("ticker", "")).upper()
+                                                 for a in self.alerts()))
 
     def show_ticker_alerts(self):
         """The chart's Alerts tab: the chart's ticker's alerts; the tab's name with how many are active."""

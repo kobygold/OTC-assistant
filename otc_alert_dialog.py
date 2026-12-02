@@ -245,8 +245,9 @@ class AlertsTree(QTreeWidget):
     (asked first). edit(id), rearm(id), delete(id), open_chart(ticker), clear_all(ticker) are the app's. fit: as tall as
     all its rows (no scroll bar of its own: the Monitor tab's page scrolls)."""
 
-    COLUMNS = ["Alert", "Condition", "State", "Made", "Fired", "Note", ""]
-    CLEAR_COL = 6           # each alert's Clear button; a ticker's Clear all
+    COLUMNS = ["Alert", "Condition", "State", "Made", "Fired", "Note", "", ""]
+    REARM_COL = 6           # a fired alert's Re-enable button (its value asked: rearm(id))
+    CLEAR_COL = 7           # each alert's Clear button; a ticker's Clear all
 
     def __init__(self, edit, rearm, delete, open_chart, grouped=True, fit=False, clear_all=None):
         super().__init__()
@@ -309,6 +310,7 @@ class AlertsTree(QTreeWidget):
         self.add_clear_buttons()
         for c in range(self.columnCount()):
             self.resizeColumnToContents(c)
+        self.setColumnWidth(self.REARM_COL, QPushButton("Re-enable").sizeHint().width() + 6)
         self.setColumnWidth(self.CLEAR_COL, QPushButton("Clear all" if self.grouped and self.clear_all_cb
                                                         else "Clear").sizeHint().width() + 6)
         if picked:
@@ -332,7 +334,8 @@ class AlertsTree(QTreeWidget):
         return it
 
     def add_clear_buttons(self):
-        """Each alert's line: a small Clear button (its own column); a ticker's line: Clear all (its alerts)."""
+        """Each alert's line: a small Clear button (its own column), a fired one's Re-enable; a ticker's line: Clear
+        all (its alerts)."""
         row_h = self.fontMetrics().height() + 4
         for i in range(self.topLevelItemCount()):
             top = self.topLevelItem(i)
@@ -351,6 +354,14 @@ class AlertsTree(QTreeWidget):
                 fn = self.delete_cb if alert else self.clear_all_cb
                 b.clicked.connect(lambda _c=False, key=d[1], f=fn: QTimer.singleShot(0, lambda: f(key)))
                 self.setItemWidget(it, self.CLEAR_COL, b)
+                if alert and d[3]:          # (fired)
+                    r = QPushButton("Re-enable")
+                    r.setToolTip("Turn it on again: its value asked (the same to start with)")
+                    r.setFixedHeight(row_h)
+                    r.setStyleSheet("QPushButton { padding: 0px 8px; color: #1db31d; }")
+                    r.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+                    r.clicked.connect(lambda _c=False, key=d[1]: QTimer.singleShot(0, lambda: self.rearm_cb(key)))
+                    self.setItemWidget(it, self.REARM_COL, r)
 
     def picked(self):
         """The selected line's (kind, id): kept while the list is rebuilt."""
@@ -382,7 +393,7 @@ class AlertsTree(QTreeWidget):
         if d[0] == "alert":
             menu.addAction("Edit...", lambda: self.edit_cb(d[1]))
             if d[3]:
-                menu.addAction("Turn on again", lambda: self.rearm_cb(d[1]))
+                menu.addAction("Re-enable...", lambda: self.rearm_cb(d[1]))
             menu.addAction("Delete", lambda: self.delete_cb(d[1]))
             if self.grouped:
                 menu.addSeparator()
@@ -409,11 +420,19 @@ class AlertsTree(QTreeWidget):
                             + extra + 2)
 
 
+def fired_button(clicked):
+    """Clear all fired (under an alerts list): the fired alerts deleted (asked first)."""
+    b = QPushButton("Clear all fired")
+    b.setToolTip("Delete the alerts that fired (asked first); the active ones stay")
+    b.clicked.connect(clicked)
+    return b
+
+
 class TickerAlerts(QWidget):
     """The chart's Alerts tab (under the chart, beside Level II and News): the chart's ticker's alerts, sorted by
     type, and Add alert... add(ticker) and the tree's callbacks are the app's."""
 
-    def __init__(self, add, edit, rearm, delete, open_chart, clear_all=None):
+    def __init__(self, add, edit, rearm, delete, open_chart, clear_all=None, clear_fired=None):
         super().__init__()
         self.ticker = ""
         lay = QVBoxLayout(self)
@@ -435,6 +454,12 @@ class TickerAlerts(QWidget):
         lay.addLayout(top)
         self.tree = AlertsTree(edit, rearm, delete, open_chart, grouped=False)
         lay.addWidget(self.tree, 1)
+        self.clear_fired_btn = fired_button(lambda: self.ticker and clear_fired and clear_fired(self.ticker))
+        self.clear_fired_btn.setVisible(clear_fired is not None)
+        under = QHBoxLayout()
+        under.addWidget(self.clear_fired_btn)
+        under.addStretch()
+        lay.addLayout(under)
 
     def show_alerts(self, ticker, alerts):
         """The ticker's alerts (of the chosen account's); returns how many are active."""
@@ -448,5 +473,67 @@ class TickerAlerts(QWidget):
                 f"{on} active" + (f", {len(mine) - on} fired" if len(mine) > on else "") if mine else "no alerts"))
         self.add_btn.setEnabled(bool(self.ticker))
         self.clear_all_btn.setEnabled(bool(mine))
+        self.clear_fired_btn.setEnabled(len(mine) > on)
         self.tree.show_alerts(mine)
         return on
+
+
+class RearmDialog(QDialog):
+    """Re-enable a fired alert: its value (a price box with +/-, or the volume's ratio), its own value to start with.
+    quote: {"last", "bid", "ask"} now, for the line under it. After exec(): value."""
+
+    def __init__(self, parent, alert, quote=None, avg_volume=None):
+        super().__init__(parent)
+        self.alert = alert
+        self.value = None
+        volume = alert.get("field") == "volume"
+        self.setWindowTitle(f"Re-enable alert: {alert.get('ticker', '')}")
+        root = QVBoxLayout(self)
+        root.addWidget(QLabel(f"<b style='font-size:13pt; color:{AMBER}'>Re-enable: {alert.get('ticker', '')}</b>"))
+        fired = fired_text(alert)
+        if fired:
+            was = QLabel(f"It fired {fired}: {A.describe(alert)}")
+            was.setStyleSheet("color: #a8a8a8;")
+            root.addWidget(was)
+        row = QHBoxLayout()
+        name, sign = A.FIELDS.get(alert.get("field"), ("?",))[0], A.CONDS.get(alert.get("cond"), ("", "?"))[1]
+        row.addWidget(QLabel(f"<b>{name} {sign}</b>"))
+        if volume:
+            self.ratio = QDoubleSpinBox()
+            self.ratio.setRange(0.1, 1000.0)
+            self.ratio.setDecimals(1)
+            self.ratio.setSingleStep(0.1)
+            self.ratio.setSuffix("x")
+            self.ratio.setFixedWidth(100)
+            self.ratio.setValue(float(alert.get("value") or 2.0))
+            row.addWidget(self.ratio)
+            row.addWidget(QLabel(f"the {A.VOLUME_DAYS}-day average"))
+        else:
+            self.price = PriceBox(float(alert.get("value") or 0.0001), reset_tip="Back to its value")
+            row.addWidget(self.price)
+        row.addStretch()
+        root.addLayout(row)
+        q = quote or {}
+        parts = [f"{n} {fmt_price(q[k])}" for k, n in (("last", "Last"), ("bid", "Bid"), ("ask", "Ask")) if q.get(k)]
+        if volume and avg_volume:
+            parts = [f"{A.VOLUME_DAYS}-day average volume: {int(avg_volume):,}"]
+        if parts:
+            info = QLabel(("Now: " if not volume else "") + " · ".join(parts))
+            info.setStyleSheet("color: #a8a8a8;")
+            root.addWidget(info)
+        buttons = QHBoxLayout()
+        buttons.addStretch()
+        ok = QPushButton("Re-enable")
+        ok.setDefault(True)
+        ok.clicked.connect(self.accept_it)
+        cancel = QPushButton("Cancel")
+        cancel.clicked.connect(self.reject)
+        buttons.addWidget(ok)
+        buttons.addWidget(cancel)
+        root.addLayout(buttons)
+
+    def accept_it(self):
+        value = round(self.ratio.value(), 1) if self.alert.get("field") == "volume" else self.price.price()
+        if value > 0:
+            self.value = value
+            self.accept()
