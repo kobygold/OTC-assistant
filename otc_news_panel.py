@@ -267,7 +267,8 @@ class NewsPanel(QWidget):
         self.summary = ElidedLabel("")
         self.summary.setStyleSheet(f"color: {GOLD}; font-weight: bold;")
         top.addWidget(self.summary, 1)
-        self.reading = ElidedLabel("")      # the main server's reading of the channel
+        self.reading = ElidedLabel("")      # the main server's reading of the channel (its reader down: red)
+        self.down = ""
         self.reading.setStyleSheet(f"color: {DIM};")
         top.addWidget(self.reading)
         top.addSpacing(8)
@@ -395,6 +396,10 @@ class NewsPanel(QWidget):
         """The main server's reading: "Reading the latest news... 300 posts", then "Up to date, checked
         14:32:05" (the panel shows what came)."""
         at = str(msg.get("at") or "")[11:19]
+        if self.down:                       # (the reader down: that stays shown)
+            if not msg.get("reading") and msg.get("read"):
+                self.refresh()
+            return
         if msg.get("reading"):
             n = msg.get("read") or 0
             self.reading.setText("⏳ Reading the latest news..." + (f" {n:,} posts" if n else ""))
@@ -405,6 +410,21 @@ class NewsPanel(QWidget):
             self.reading.setStyleSheet(f"color: {DIM};")
             if n:
                 self.refresh()
+
+    def show_down(self, text):
+        """The news reader down (the main server's): its line in red where "Up to date" shows; "": fine again."""
+        self.down = text
+        if getattr(self, "down_bar", None) is None:     # (a line of its own over the filters: all of it seen)
+            self.down_bar = QLabel()
+            self.down_bar.setWordWrap(True)
+            self.down_bar.setStyleSheet(f"color: {WARN}; font-weight: bold; background: rgba(224, 48, 48, 0.12); "
+                                        "border: 1px solid rgba(224, 48, 48, 0.45); border-radius: 4px; padding: 2px 6px;")
+            self.layout().insertWidget(0, self.down_bar)
+        self.down_bar.setText(f"⚠ {text}" + (" " if text.endswith(("?", ".")) else ". ")
+                              + "The news here won't grow until it's fixed (Settings → News Telegram Bot).")
+        self.down_bar.setVisible(bool(text))
+        if text:
+            self.reading.setText("")
 
     def open_web(self):
         if self.ticker:

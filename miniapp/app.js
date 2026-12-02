@@ -325,6 +325,7 @@ function renderTickerNews(view) {
   const months = Math.round(st.d / 30);
   let out = `<div class="box"><div class="boxHead"><b>News</b>` +
     `<button class="nwWeb" data-nweb="${esc(view.ticker)}">OTC Markets ↗</button></div>` +
+    (n.down ? `<div class="nwDown">⚠ ${esc(n.down)}</div>` : "") +
     `<div class="nwSum">${esc(sum || `No news in ${months} month${months > 1 ? "s" : ""}`)}</div>` +
     `<div class="nwSegs">` + n.filters.map(([name], i) => `<button data-nf="${i}" class="${i === st.f ? "on" : ""}">${esc(name)}</button>`).join("") + `</div>` +
     `<div class="nwSegs nwRanges">` + n.ranges.map(([name, d]) => `<button data-nr="${d}" class="${d === st.d ? "on" : ""}">${esc(name)}</button>`).join("") + `</div>`;

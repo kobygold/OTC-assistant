@@ -353,6 +353,11 @@ class NewsSettings(QWidget):
             self.save(self.settings)
         self.show_state()
 
+    def show_status(self, st):
+        """The news reader's health (the main server's): down: in red instead of "Logged in"."""
+        self.reader_status = st if isinstance(st, dict) else None
+        self.show_state()
+
     def show_state(self):
         logged = bool(self.settings.get("telegram_user_session"))
         keys = self.keys()
@@ -362,8 +367,14 @@ class NewsSettings(QWidget):
         self.logout_btn.setEnabled(logged)
         self.backfill_btn.setEnabled(logged and self.send is not None
                                      and not getattr(self, "backfill_running", False))
-        if logged:
-            self.say(f"Logged in as {self.settings.get('telegram_user_name') or 'your account'}.", "#1db31d")
+        st = getattr(self, "reader_status", None)
+        down = otc_news.status_text(st)
+        checked = str((st or {}).get("checked") or "").replace("T", " ")[:16]
+        if logged and down:
+            self.say(f"⚠ {down}" + (f" (last good read: {checked})" if checked else ""), "#ff5050")
+        elif logged:
+            self.say(f"Logged in as {self.settings.get('telegram_user_name') or 'your account'}."
+                     + (f" The channel was last read {checked}." if checked else ""), "#1db31d")
         elif keys:
             self.say("Not logged in: Log in... (Telegram sends a code to your Telegram app).", GOLD)
         else:

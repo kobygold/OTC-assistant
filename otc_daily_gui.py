@@ -50,6 +50,7 @@ from PyQt6.QtWidgets import (
 )
 
 import otc_alerts
+import otc_news
 import otc_atm as atm
 from otc_alert_dialog import (AlertDialog, AlertsDialog, AlertsTree, RearmDialog, TickerAlerts, alert_sort_key,
                               fired_button)
@@ -70,7 +71,7 @@ from otc_update import Updater
 from otc_server_link import ServerLink, SharedData, set_link
 
 APP_NAME = "OTC Assistant"
-APP_VERSION = "2.7.320"
+APP_VERSION = "2.7.321"
 
 APP_DIR = Path(__file__).resolve().parent
 ORDER_LOG = APP_DIR / "order_log.txt"   # the Monitor tab's Order Log, kept between runs (this computer's)
@@ -2788,9 +2789,16 @@ class MainWindow(QMainWindow):
                                "background: transparent;")
 
     def show_news_count(self, n, warn):
-        """The News tab: the last 7 days' count, orange (red with a warning)."""
-        self.bottom_tabs.setTabText(1, f"News ({n})" if n else "News")
-        self.bottom_tabs.setTabTextColor(1, QColor("#ff5050" if warn else "#f0a020") if n else QColor("#d8d8d8"))
+        """The News tab: the last 7 days' count, orange (red with a warning); the news reader down: ⚠, red."""
+        self.news_count = (n, warn)
+        if not hasattr(self, "bottom_tabs"):
+            return
+        down = getattr(self, "news_down", "")
+        self.bottom_tabs.setTabText(1, ("⚠ " if down else "") + (f"News ({n})" if n else "News"))
+        self.bottom_tabs.setTabTextColor(1, QColor("#ff5050") if down or (n and warn) else
+                                         QColor("#f0a020") if n else QColor("#d8d8d8"))
+        self.bottom_tabs.setTabToolTip(1, (down + "\n\n" if down else "") +
+                                       "The chart's ticker's news (the News Telegram Bot's channel, months of it)")
 
     def screenshot_lines(self, ticker, ck=None):
         """The screenshot's lines: [(price, color)] - the entry and the exit, as the checklist (ck: this one's, else
@@ -3942,6 +3950,38 @@ class MainWindow(QMainWindow):
             self.news_settings.show_phone((self.shared.items.get("telegram/news_phone") or [0, None])[1])
         if key in ("", "telegram/news_backfill") and hasattr(self, "news_settings"):
             self.news_settings.show_backfill(((self.shared.items.get("telegram/news_backfill") or [0, None])[1]))
+        if key in ("", otc_news.STATUS_KEY):
+            self.on_news_status(key)
+
+    def on_news_status(self, key):
+        """The news reader's health (the main server's, otc_news.STATUS_KEY): the News panel's line and tab, Settings;
+        down: a beep, a message, the Order Log and the Orders button (once a computer); back: a message."""
+        st = (self.shared.items.get(otc_news.STATUS_KEY) or [0, None])[1]
+        text = otc_news.status_text(st)
+        was = getattr(self, "news_down", "")
+        self.news_down = text
+        if hasattr(self, "news_panel"):
+            self.news_panel.show_down(text)
+        self.show_news_count(*getattr(self, "news_count", (0, False)))
+        if hasattr(self, "news_settings"):
+            self.news_settings.show_status(st)
+        told = getattr(self, "news_down_told", set())
+        self.news_down_told = told
+        if text and st.get("since") not in told:
+            told.add(st.get("since"))
+            try:
+                fresh = time.time() - datetime.fromisoformat(str(st.get("at"))[:19]).timestamp() < 300
+            except ValueError:
+                fresh = False
+            if fresh:           # (it just broke: as an alert)
+                self.sound("alerts")
+                line = self.log_order_line(f"⚠️ {text}")
+                self.add_order_news(line)
+                self.order_news_ticker = ""
+                self.show_orders_btn({"kind": "alert", "text": f"⚠️ {text}"})
+            self.notify(f"⚠️ {text}", 30000)
+        elif not text and was:
+            self.notify("✅ The news reader is back: reading the channel again.", 10000)
 
     def on_shared_refused(self, key, why):
         what = key.split("/")[0]

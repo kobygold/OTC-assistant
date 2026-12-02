@@ -245,6 +245,30 @@ BACKFILL_WAIT_S = 1.0               # between the pages of 100 posts (Telegram's
 RETRY_S = 60                        # after an error
 TELL_HOURS = 2                      # the phones are told of posts this fresh only
 PHONE_KEY = "telegram/news_phone"   # {"on"}: the news of the accounts' stocks to their phones too (off: the app only)
+STATUS_KEY = "telegram/news_status"  # the reader's health, for every app and phone: {"ok", "error", "since" (down: since
+                                    # when; ok: back since), "checked" (its last good read), "at" (this change)}
+DOWN_AFTER_S = 600                  # an error lasting this long: the reader is down (a short network drop isn't)
+SILENT_S = 2 * 3600                 # no new post this long in the market's hours: down too (stopped with no error)
+CHECKED_EVERY_S = 600               # "checked" written at most this often while it's fine
+
+
+def friendly(text):
+    """The reader's error in words: what to do about it."""
+    if "Could not find the input entity" in text or "ChannelPrivateError" in text or "can't see that channel" in text:
+        return "can't find the news channel: is the Telegram account still in it (OTC Millionaire bot)?"
+    return text
+
+
+def status_text(st):
+    """The reader down, in a line ("" while fine): "News reader down since Dec 01 00:38: ..."."""
+    from datetime import datetime
+    if not isinstance(st, dict) or st.get("ok", True):
+        return ""
+    try:
+        since = datetime.fromisoformat(str(st.get("since"))[:19]).strftime("%b %d %H:%M")
+    except ValueError:
+        since = "?"
+    return f"News reader down since {since}: {st.get('error') or 'not reading the channel'}"
 
 
 def login_ok(login):
@@ -265,6 +289,10 @@ class NewsReader:
         self.pruned = 0.0
         self.backfilling = None         # the task reading back months, while it runs
         self.wake = asyncio.Event()     # set: read now (an app opened its News tab)
+        self.fail_since = None          # its errors since (time.time()), and the latest one
+        self.fail_error = ""
+        self.last_post = None           # the newest post's time (a timestamp), for the silence check
+        self.watch_from = None          # in the market's hours since (this reader's): no post SILENT_S from it: down
 
     def start(self):
         self.tasks = [asyncio.create_task(self.run())]
@@ -301,6 +329,8 @@ class NewsReader:
                     if not await self.client.is_user_authorized():
                         self.server.event("News: the Telegram login doesn't work any more: log in again "
                                           "(Settings → News Telegram Bot)")
+                        self.set_down("the Telegram login doesn't work any more: log in again "
+                                      "(Settings → News Telegram Bot)")
                         await self.disconnect()
                         return
                     try:
@@ -315,6 +345,8 @@ class NewsReader:
                         if key.startswith(NEWS_PREFIX) and isinstance(it.get("data"), dict):
                             self.server.news_add(it["data"])
                 await self.poll()
+                self.fail_since = None
+                self.check_health()
                 self.prune()
                 try:                    # until the next round, or an app's "read now"
                     await asyncio.wait_for(self.wake.wait(), timeout=self.interval())
@@ -329,10 +361,97 @@ class NewsReader:
                     told = True
                 if type(e).__name__ in ("AuthKeyUnregisteredError", "SessionRevokedError", "UserDeactivatedError"):
                     self.server.event("News: the Telegram login ran out: log in again (Settings → News Telegram Bot)")
+                    self.set_down("the Telegram login ran out: log in again (Settings → News Telegram Bot)")
                     await self.disconnect()
                     return
+                self.failed(friendly(error_text(e)))
                 await self.disconnect()
                 await asyncio.sleep(RETRY_S)
+
+    # ---- its health: in the shared data (every app and phone shows it), the phones told when it changes ----
+    def failed(self, error):
+        """A round failed: down once the errors last DOWN_AFTER_S."""
+        import time
+        if self.fail_since is None:
+            self.fail_since = time.time()
+        self.fail_error = error
+        if time.time() - self.fail_since >= DOWN_AFTER_S:
+            self.set_down(error, self.fail_since)
+
+    def newest_post(self):
+        """The newest post kept (a timestamp), else None."""
+        from datetime import datetime
+        try:
+            row = self.server.news_db().execute("SELECT MAX(time) FROM posts").fetchone()
+            return datetime.fromisoformat(row[0]).timestamp() if row and row[0] else None
+        except Exception:
+            return None
+
+    def check_health(self):
+        """A round went well: fine, unless no new post came for SILENT_S in the market's hours (counted from the
+        newest post, or from when the market's hours began for this reader)."""
+        import time
+        from otc_recorder import in_session
+        now = time.time()
+        if not in_session():
+            self.watch_from = None
+        elif self.watch_from is None:
+            self.watch_from = now
+        post = self.newest_post()
+        if self.watch_from is not None and now - max(post or 0, self.watch_from) >= SILENT_S:
+            hours = (now - max(post or 0, self.watch_from)) / 3600
+            self.set_down(f"no new post in the channel for {hours:.0f} hours in the market's hours (it reads with "
+                          "no error: is the channel still posting?)", max(post or 0, self.watch_from))
+        else:
+            self.set_ok()
+
+    def set_down(self, error, since=None):
+        """The reader down: in the shared data; the first time (it was fine): the log and the phones."""
+        import time
+        from datetime import datetime
+        old = self.item(STATUS_KEY) or {}
+        was_down = old.get("ok") is False
+        since_iso = (old.get("since") if was_down else
+                     datetime.fromtimestamp(since or time.time()).isoformat(timespec="seconds"))
+        new = {"ok": False, "error": error, "since": since_iso, "checked": old.get("checked"),
+               "at": datetime.now().isoformat(timespec="seconds") if not was_down else old.get("at")}
+        if old == new:
+            return
+        self.server.put_shared(STATUS_KEY, new)
+        if not was_down:
+            text = status_text(new)
+            self.server.event(f"⚠️ {text}")
+            self.tell_all(f"⚠️ {text}\nThe app's News (and the phone's) won't get new posts until it's fixed.")
+
+    def set_ok(self):
+        """A good read: fine (back: the log and the phones); "checked" kept fresh (every CHECKED_EVERY_S)."""
+        import time
+        from datetime import datetime
+        old = self.item(STATUS_KEY) or {}
+        now = datetime.now().isoformat(timespec="seconds")
+        if old.get("ok") is False:
+            self.server.put_shared(STATUS_KEY, {"ok": True, "since": now, "checked": now, "at": now})
+            self.server.event("News reader is back: reading the channel again")
+            self.tell_all("✅ The news reader is back: reading the channel again.")
+            return
+        try:
+            age = time.time() - datetime.fromisoformat(str(old.get("checked"))[:19]).timestamp()
+        except ValueError:
+            age = None
+        if age is None or age >= CHECKED_EVERY_S:
+            self.server.put_shared(STATUS_KEY, {"ok": True, "since": old.get("since") or now, "checked": now,
+                                                "at": old.get("at") or now})
+
+    def tell_all(self, text):
+        """Every linked phone (once each), and the Mini App's Inbox."""
+        bot = getattr(self.server, "bot", None)
+        if bot is None:
+            return
+        try:
+            bot.remember(bot.linked_tails(), text)
+            bot.send_to(bot.all_chats(), text)
+        except Exception as e:
+            self.server.log(f"News: couldn't tell the phones: {type(e).__name__}: {e}")
 
     @staticmethod
     def interval():

@@ -644,8 +644,13 @@ class MiniViews(QObject):
             "alerts": [a for a in self.alerts(account)["alerts"] if a.get("ticker") == ticker],
             "history": self.history(account, ticker),
             "notes": self.notes(account, ticker),
-            "news": self.news(ticker),
+            "news": dict(self.news(ticker), down=self.news_down()),
             "fav": self.fav_info(account, ticker)}
+
+    def news_down(self):
+        """The news reader down (the main server's): its line, else ""."""
+        import otc_news
+        return otc_news.status_text((self.win.shared.items.get(otc_news.STATUS_KEY) or [0, None])[1])
 
     def news(self, ticker):
         """The Ticker tab's News: the desktop's News panel's list (its right side left out), 6 months of it, newest
