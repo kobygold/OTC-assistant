@@ -51,7 +51,7 @@ from PyQt6.QtWidgets import (
 
 import otc_alerts
 import otc_atm as atm
-from otc_alert_dialog import AlertDialog, AlertsDialog
+from otc_alert_dialog import AlertDialog, AlertsDialog, AlertsTree, TickerAlerts
 from otc_atm_trades import ORDER_SHOW, AtmTable, PositionsTable, SchwabOrdersTable
 import otc_checklist as checklist
 from otc_trade import STEP_NAMES, current_exit, steps_score, trade_steps
@@ -69,7 +69,7 @@ from otc_update import Updater
 from otc_server_link import ServerLink, SharedData, set_link
 
 APP_NAME = "OTC Assistant"
-APP_VERSION = "2.7.311"
+APP_VERSION = "2.7.312"
 
 APP_DIR = Path(__file__).resolve().parent
 ORDER_LOG = APP_DIR / "order_log.txt"   # the Monitor tab's Order Log, kept between runs (this computer's)
@@ -1504,8 +1504,13 @@ class MainWindow(QMainWindow):
         self.bottom_tabs.setShape(QTabBar.Shape.RoundedWest)
         self.bottom_tabs.addTab("Level II")
         self.bottom_tabs.addTab("News")
+        self.bottom_tabs.addTab("Alerts")
         self.bottom_tabs.setTabToolTip(0, "Level II of the chart's ticker")
         self.bottom_tabs.setTabToolTip(1, "The chart's ticker's news (the News Telegram Bot's channel, months of it)")
+        self.bottom_tabs.setTabToolTip(2, "The chart's ticker's alerts (the chosen account's), by type")
+        self.ticker_alerts = TickerAlerts(lambda t: self.add_alert_for(t, "price", self.alert_quote(t).get("last")
+                                                                       or 0.0), self.edit_alert, self.rearm_alert,
+                                          self.delete_alert, self.open_chart_of)
         self.bottom_tabs.setDrawBase(False)
         self.bottom_tabs.setStyleSheet("QTabBar::tab { padding: 8px 2px; min-height: 60px; } "
                                        "QTabBar::tab:selected { background: #2a3440; color: #ffffff; font-weight: bold; }")
@@ -1513,12 +1518,13 @@ class MainWindow(QMainWindow):
         self.bottom_stack = QStackedWidget()
         self.bottom_stack.addWidget(self.level2)
         self.bottom_stack.addWidget(self.news_panel)
+        self.bottom_stack.addWidget(self.ticker_alerts)
         self.level2_off = QLabel("Level II is off (the \"Level II\" checkbox over the chart): no Schwab stream.")
         self.level2_off.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.level2_off.setStyleSheet("color: #8a8a8a;")
         self.bottom_stack.addWidget(self.level2_off)
         blay.addWidget(self.bottom_stack, 1)
-        self.bottom_tabs.setCurrentIndex(1 if self.settings.get("bottom_tab") == "news" else 0)
+        self.bottom_tabs.setCurrentIndex({"news": 1, "alerts": 2}.get(self.settings.get("bottom_tab"), 0))
         self.bottom_tabs.currentChanged.connect(self.on_bottom_tab)
         self.show_bottom()
         self.level2.off = not self.level2_show.isChecked()     # hidden: no stream at all
@@ -2745,16 +2751,20 @@ class MainWindow(QMainWindow):
 
     # ---- under the chart: Level II or the News panel ----
     def on_bottom_tab(self, index):
-        self.settings["bottom_tab"] = "news" if index == 1 else "level2"
+        self.settings["bottom_tab"] = {1: "news", 2: "alerts"}.get(index, "level2")
         save_settings(self.settings)
         self.show_bottom()
 
     def show_bottom(self):
-        """Level II (or its "off" note), or the News panel; the area hidden only with Level II off and shown."""
+        """Level II (or its "off" note), the News panel or the Alerts; the area hidden only with Level II off and
+        shown."""
         news = self.bottom_tabs.currentIndex() == 1
+        alerts = self.bottom_tabs.currentIndex() == 2
         on = self.level2_show.isChecked()
-        self.bottom_stack.setCurrentWidget(self.news_panel if news else self.level2 if on else self.level2_off)
-        self.bottom.setVisible(news or on)
+        self.bottom_stack.setCurrentWidget(self.news_panel if news else self.ticker_alerts if alerts
+                                           else self.level2 if on else self.level2_off)
+        self.bottom.setVisible(news or alerts or on)
+        self.show_ticker_alerts()
         if news:
             self.news_panel.set_ticker(self.chart.ticker or "")
             self.ask_news_now()
@@ -2971,6 +2981,7 @@ class MainWindow(QMainWindow):
         self.chart_name = name or ""
         self.update_chart_fav()
         self.show_news_button()             # the ticker's news (the News button's color and tooltip)
+        self.show_ticker_alerts()           # and its alerts (the Alerts tab under the chart)
         self.update_checklist()
         if self.level2_show.isChecked():
             self.level2.follow(ticker, self.chart_name)
@@ -3541,6 +3552,18 @@ class MainWindow(QMainWindow):
         self.owned_table.open_chart.connect(lambda ticker: (self.tabs.setCurrentIndex(1), self.show_chart(ticker)))
         play.addWidget(self.owned_table)
         sections.insert(0, owned)           # the portfolio first
+        # the alerts of the chosen account: a line per ticker, its alerts under it (by type)
+        alerts_box = self.alerts_box = QGroupBox("Alerts")
+        alay = QVBoxLayout(alerts_box)
+        self.alerts_tree = AlertsTree(self.edit_alert, self.rearm_alert, self.delete_alert, self.open_chart_of,
+                                      grouped=True, fit=True)
+        alay.addWidget(self.alerts_tree)
+        alerts_note = QLabel("The chosen account's alerts, on all your computers. Double-click a ticker for its chart, "
+                             "an alert to edit it; right-click for more.")
+        alerts_note.setStyleSheet("color: #8a8a8a;")
+        alerts_note.setWordWrap(True)
+        alay.addWidget(alerts_note)
+        sections.append(alerts_box)
         # the Order Log: what Schwab said of the orders (filled, partly, canceled, placed), newest at the bottom
         log_box = self.order_log_box = QGroupBox("Order Log")
         llay = QVBoxLayout(log_box)
@@ -3582,7 +3605,8 @@ class MainWindow(QMainWindow):
         root.addWidget(self.monitor_scroll, 1)
         # the three titles: larger, in colour (the account is the one chosen at the top)
         for box, name, color in ((trades, "atm_box", "#e3b23c"), (others, "orders_box", "#4fc3f7"),
-                                 (owned, "owned_box", "#1db31d"), (log_box, "order_log_box", "#c8c8c8")):
+                                 (owned, "owned_box", "#1db31d"), (alerts_box, "alerts_box", "#d18cff"),
+                                 (log_box, "order_log_box", "#c8c8c8")):
             box.setObjectName(name)
             box.setStyleSheet(f"QGroupBox#{name} {{ font-size: 13pt; font-weight: bold; color: {color}; }}")
             # folded: only the title line, without the frame's empty rectangle under it
@@ -3594,7 +3618,8 @@ class MainWindow(QMainWindow):
             box.open_margins = box.layout().contentsMargins()
         # a click on a section's title folds it (only the title left) or opens it again
         self.monitor_boxes = {"owned_box": (owned, "Portfolio"), "atm_box": (trades, "ATM Trades"),
-                              "orders_box": (others, "All Orders"), "order_log_box": (log_box, "Order Log")}
+                              "orders_box": (others, "All Orders"), "alerts_box": (alerts_box, "Alerts"),
+                              "order_log_box": (log_box, "Order Log")}
         self.box_filter = BoxTitleClicks(self.toggle_monitor_box)
         folded = set(self.settings.get("monitor_folded") or [])
         for name, (box, _title) in self.monitor_boxes.items():
@@ -4341,6 +4366,7 @@ class MainWindow(QMainWindow):
         self.show_position_default()    # and its default position $
         self.show_mini_online()         # and its Mini App users
         self.show_balances()            # and its money (Portfolio)
+        self.alerts_refresh()           # and its alerts
 
     def _build_atm_tab(self):
         tab = QWidget()
@@ -5497,6 +5523,27 @@ class MainWindow(QMainWindow):
         self.update_tracked()
         if getattr(self, "alerts_dialog", None) is not None:
             self.alerts_dialog.show_alerts(self.alerts())
+        self.show_alerts_tree()
+        self.show_ticker_alerts()
+
+    def show_alerts_tree(self):
+        """The Monitor tab's Alerts: the chosen account's, per ticker (with its ticker filter)."""
+        if getattr(self, "alerts_tree", None) is not None:
+            self.alerts_tree.show_alerts(self.alerts(), self.monitor_filter.text())
+
+    def show_ticker_alerts(self):
+        """The chart's Alerts tab: the chart's ticker's alerts; the tab's name with how many are active."""
+        panel = getattr(self, "ticker_alerts", None)
+        if panel is None or not hasattr(self, "chart"):
+            return
+        n = panel.show_alerts((self.chart.ticker or "").upper(), self.alerts())
+        self.bottom_tabs.setTabText(2, f"Alerts ({n})" if n else "Alerts")
+        self.bottom_tabs.setTabTextColor(2, QColor("#d18cff") if n else QColor("#d8d8d8"))
+
+    def open_chart_of(self, ticker):
+        """A ticker's chart opened (the Chart tab)."""
+        self.tabs.setCurrentIndex(1)
+        self.show_chart(ticker)
 
     def on_net_warning(self, key):
         """An ATM trade's safety-net warning (the main server's check_nets, otc_alerts.net_warnings): a beep, a
@@ -5951,6 +5998,7 @@ class MainWindow(QMainWindow):
             table.signature = None
             table.rebuild()
         self.show_order_log()
+        self.show_alerts_tree()
         if save:
             self.settings["monitor_period"] = days
             save_settings(self.settings)

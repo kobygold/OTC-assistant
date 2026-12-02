@@ -1,13 +1,15 @@
 """
 otc_alert_dialog.py - The price / volume alert dialog (Add alert... on the chart's right-click menu, or a
-double-click on an alert's tag) and the alerts list (Alerts... on that menu). The alerts themselves are
+double-click on an alert's tag), the alerts list (Alerts... on that menu), and the alerts trees (the Monitor
+tab's Alerts, per ticker; the chart's Alerts tab under it). The alerts themselves are
 in the shared data (otc_alerts.py); the main server checks them.
 """
 
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QColor, QFont
 from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFormLayout,
-                             QHBoxLayout, QHeaderView, QLabel, QPushButton, QStackedWidget, QTableWidget,
-                             QTableWidgetItem, QVBoxLayout, QWidget)
+                             QHBoxLayout, QHeaderView, QLabel, QMenu, QPushButton, QStackedWidget, QTableWidget,
+                             QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 import otc_alerts as A
 from otc_checklist import PriceBox
@@ -209,3 +211,205 @@ class AlertsDialog(QDialog):
                 self.table.setItem(r, c, item)
         self.table.resizeColumnsToContents()
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+
+
+# ---- the alerts as a tree: the Monitor tab's Alerts (tickers, each with its alerts) and the chart's Alerts tab ----
+FIELD_ORDER = {"bid": 0, "ask": 1, "last": 2, "volume": 3}     # an alert's type: the sublist's order
+TICKER_COLOR = "#e3b23c"
+FIRED_COLOR = "#8a8a8a"
+
+
+def alert_sort_key(a):
+    """By type (Bid / Ask / Last / Volume), the active before the fired, then its value (highest first)."""
+    return (FIELD_ORDER.get(a.get("field"), 9), a.get("state") != "active", -(a.get("value") or 0),
+            a.get("created", ""))
+
+
+def fired_text(a):
+    """When it fired, and the value then ("" while active)."""
+    if a.get("state") != "triggered":
+        return ""
+    now = a.get("triggered_value")
+    at = str(a.get("triggered_at", "")).replace("T", " ")[:16]
+    if now is None:
+        return at
+    shown = (A.value_text(a, now / a["avg_volume"]) if a.get("field") == "volume" and a.get("avg_volume")
+             else f"{int(now):,}" if a.get("field") == "volume" else fmt_price(now))
+    return f"{at} ({shown})"
+
+
+class AlertsTree(QTreeWidget):
+    """The alerts. grouped: a line per ticker (its counts) with its alerts under it, sorted by type; else (the chart's
+    one ticker) only the alerts. Double-click: an alert edited, a ticker's chart opened; right-click: Edit / Turn on
+    again / Delete / Open chart. edit(id), rearm(id), delete(id), open_chart(ticker) are the app's. fit: as tall as
+    all its rows (no scroll bar of its own: the Monitor tab's page scrolls)."""
+
+    COLUMNS = ["Alert", "Condition", "State", "Made", "Fired", "Note"]
+
+    def __init__(self, edit, rearm, delete, open_chart, grouped=True, fit=False):
+        super().__init__()
+        self.edit_cb, self.rearm_cb, self.delete_cb, self.open_cb = edit, rearm, delete, open_chart
+        self.grouped, self.fit = grouped, fit
+        self.folded = set()             # the tickers closed (kept while the list is rebuilt)
+        self.setColumnCount(len(self.COLUMNS))
+        self.setHeaderLabels(["Ticker / Alert" if grouped else "Alert"] + self.COLUMNS[1:])
+        self.setRootIsDecorated(grouped)
+        self.setUniformRowHeights(True)
+        self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.customContextMenuRequested.connect(self.on_menu)
+        self.itemDoubleClicked.connect(self.on_double)
+        self.itemExpanded.connect(lambda it: self.on_fold(it, False))
+        self.itemCollapsed.connect(lambda it: self.on_fold(it, True))
+        if fit:
+            self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.fit_height()
+
+    def on_fold(self, it, folded):
+        d = it.data(0, Qt.ItemDataRole.UserRole)
+        if d and d[0] == "ticker":
+            (self.folded.add if folded else self.folded.discard)(d[1])
+        self.fit_height()
+
+    def show_alerts(self, alerts, flt=""):
+        """The alerts (the chosen account's); flt: only the tickers holding it (the Monitor tab's filter)."""
+        flt = (flt or "").strip().upper()
+        alerts = [a for a in alerts if isinstance(a, dict) and flt in str(a.get("ticker", "")).upper()]
+        picked = self.picked()
+        self.blockSignals(True)         # (no fold signals while rebuilt)
+        self.clear()
+        bold = QFont(self.font())
+        bold.setBold(True)
+        if self.grouped:
+            by = {}
+            for a in alerts:
+                by.setdefault(a.get("ticker", "?"), []).append(a)
+            for ticker in sorted(by):
+                rows = sorted(by[ticker], key=alert_sort_key)
+                on = sum(a.get("state") == "active" for a in rows)
+                top = QTreeWidgetItem([ticker, f"{len(rows)} alert{'s' if len(rows) != 1 else ''}",
+                                       f"{on} active" + (f", {len(rows) - on} fired" if len(rows) > on else "")])
+                top.setData(0, Qt.ItemDataRole.UserRole, ("ticker", ticker))
+                top.setFont(0, bold)
+                top.setForeground(0, QColor(TICKER_COLOR))
+                top.setToolTip(0, "Double-click: its chart")
+                self.addTopLevelItem(top)
+                for a in rows:
+                    top.addChild(self.alert_item(a))
+                top.setExpanded(ticker not in self.folded)
+        else:
+            for a in sorted(alerts, key=alert_sort_key):
+                self.addTopLevelItem(self.alert_item(a))
+        self.blockSignals(False)
+        for c in range(self.columnCount()):
+            self.resizeColumnToContents(c)
+        if picked:
+            it = self.find(picked)
+            if it is not None:
+                self.setCurrentItem(it)
+        self.fit_height()
+
+    def alert_item(self, a):
+        fired = a.get("state") == "triggered"
+        sign = A.CONDS.get(a.get("cond"), ("", "?"))[1]
+        cond = f"{sign} {A.value_text(a)}" + (f" the {A.VOLUME_DAYS}-day average" if a.get("field") == "volume" else "")
+        it = QTreeWidgetItem([A.FIELDS.get(a.get("field"), ("?",))[0], cond, "Fired" if fired else "Active",
+                              str(a.get("created", "")).replace("T", " ")[:16], fired_text(a), str(a.get("note") or "")])
+        it.setData(0, Qt.ItemDataRole.UserRole, ("alert", a.get("id"), a.get("ticker"), fired))
+        it.setForeground(2, QColor(FIRED_COLOR if fired else "#1db31d"))
+        if fired:
+            for c in (0, 1, 3, 4, 5):
+                it.setForeground(c, QColor(FIRED_COLOR))
+        it.setToolTip(1, f"{a.get('ticker', '')} {A.describe(a)}\nDouble-click: edit it")
+        return it
+
+    def picked(self):
+        """The selected line's (kind, id): kept while the list is rebuilt."""
+        d = self.currentItem().data(0, Qt.ItemDataRole.UserRole) if self.currentItem() else None
+        return d[:2] if d else None
+
+    def find(self, key):
+        for i in range(self.topLevelItemCount()):
+            top = self.topLevelItem(i)
+            for it in [top] + [top.child(j) for j in range(top.childCount())]:
+                d = it.data(0, Qt.ItemDataRole.UserRole)
+                if d and tuple(d[:2]) == tuple(key):
+                    return it
+        return None
+
+    def on_double(self, it, _col):
+        d = it.data(0, Qt.ItemDataRole.UserRole)
+        if d and d[0] == "ticker":
+            self.open_cb(d[1])
+        elif d:
+            self.edit_cb(d[1])
+
+    def on_menu(self, pos):
+        it = self.itemAt(pos)
+        d = it.data(0, Qt.ItemDataRole.UserRole) if it else None
+        if not d:
+            return
+        menu = QMenu(self)
+        if d[0] == "alert":
+            menu.addAction("Edit...", lambda: self.edit_cb(d[1]))
+            if d[3]:
+                menu.addAction("Turn on again", lambda: self.rearm_cb(d[1]))
+            menu.addAction("Delete...", lambda: self.delete_cb(d[1]))
+            if self.grouped:
+                menu.addSeparator()
+                menu.addAction(f"Open {d[2]}'s chart", lambda: self.open_cb(d[2]))
+        else:
+            menu.addAction(f"Open {d[1]}'s chart", lambda: self.open_cb(d[1]))
+        menu.exec(self.viewport().mapToGlobal(pos))
+
+    def fit_height(self):
+        """fit: as tall as its rows shown (none: a row's room)."""
+        if not self.fit:
+            return
+        rows, it = 0, self.topLevelItem(0)
+        while it is not None:
+            rows += 1
+            it = self.itemBelow(it)
+        row_h = self.sizeHintForRow(0) if self.topLevelItemCount() else 0
+        row_h = row_h if row_h > 0 else self.fontMetrics().height() + 6
+        bar = self.horizontalScrollBar()
+        extra = bar.sizeHint().height() if bar.maximum() > 0 else 0
+        self.setFixedHeight(self.header().sizeHint().height() + max(rows, 1) * row_h + 2 * self.frameWidth()
+                            + extra + 2)
+
+
+class TickerAlerts(QWidget):
+    """The chart's Alerts tab (under the chart, beside Level II and News): the chart's ticker's alerts, sorted by
+    type, and Add alert... add(ticker) and the tree's callbacks are the app's."""
+
+    def __init__(self, add, edit, rearm, delete, open_chart):
+        super().__init__()
+        self.ticker = ""
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(4, 2, 4, 2)
+        top = QHBoxLayout()
+        self.title = QLabel()
+        top.addWidget(self.title)
+        top.addStretch()
+        self.add_btn = QPushButton("Add alert...")
+        self.add_btn.setToolTip("A price or volume alert on the chart's ticker (also on the chart's right-click menu)")
+        self.add_btn.clicked.connect(lambda: self.ticker and add(self.ticker))
+        top.addWidget(self.add_btn)
+        lay.addLayout(top)
+        self.tree = AlertsTree(edit, rearm, delete, open_chart, grouped=False)
+        lay.addWidget(self.tree, 1)
+
+    def show_alerts(self, ticker, alerts):
+        """The ticker's alerts (of the chosen account's); returns how many are active."""
+        self.ticker = ticker or ""
+        mine = [a for a in alerts if isinstance(a, dict) and a.get("ticker") == self.ticker]
+        on = sum(a.get("state") == "active" for a in mine)
+        if not self.ticker:
+            self.title.setText("No ticker on the chart")
+        else:
+            self.title.setText(f"<b style='color:{TICKER_COLOR}'>{self.ticker}</b>: " + (
+                f"{on} active" + (f", {len(mine) - on} fired" if len(mine) > on else "") if mine else "no alerts"))
+        self.add_btn.setEnabled(bool(self.ticker))
+        self.tree.show_alerts(mine)
+        return on
