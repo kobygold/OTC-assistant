@@ -1099,7 +1099,7 @@ function setup() {
       // asked first: OK makes it
       const f = t.dataset.qaset;
       S.qa.ask = { ticker: S.qa.ticker, field: f, cond: QA_CONDS[f], value: v };
-      sheet(`<div class="dlgTitle">Set Alert for ${esc(S.qa.ticker)}: ${QA_NAMES[f]} ${QA_SIGNS[f]} ${esc(String(v))}</div>` +
+      sheet(`<div class="dlgTitle">Set Alert for ${esc(S.qa.ticker)}: ${QA_NAMES[f]} ${QA_SIGNS[f]} ${esc(fp(v))}</div>` +
         `<div class="rowBtns"><button data-qano="1" style="background:#1d2125;color:#e6e9ec;border:1px solid #2c3136">Cancel</button>` +
         `<button data-qaok="1" style="background:#1c8a3e;color:#fff">OK</button></div>`);
       return;
