@@ -41,6 +41,8 @@ SCAN_FILTERS = (("lookback", "af_lookback", "Look back (days)"), ("gap", "af_gap
                 ("pmin", "af_pmin", "Price from"), ("pmax", "af_pmax", "Price to (0: no limit)"),
                 ("dollar", "af_dollar", "Min $ volume"), ("days", "af_days", "Min days in range"),
                 ("checks", "af_checks", "Min checks (0: all)"))
+NEWS_S = 30                 # a card's news (the desktop's News panel's) read again this often
+NEWS_ROWS = 200             # its newest ones sent (6 months)
 SCAN_ROWS = 300            # the ATM scanner's rows sent to the phone (its best ones, as the table shows them)
 CHART_W, CHART_H, CHART_DPR = 390, 500, 2       # the phone's chart: its size in points, drawn at twice the pixels
 CLOSE_ASK_S = 20            # a ticker's last close asked of the server again (no answer yet) after this long
@@ -142,6 +144,7 @@ class MiniViews(QObject):
         self.msettings = None       # the Mini App checklists' settings (the desktop's, their typed prices their own)
         self.msettings_of = None    # (the account they're of)
         self.trade_sigs = {}        # ticker -> its ATM trade's orders as last seen (a new / changed one: synced)
+        self.news_read = {}         # ticker -> (time read, its News section)
         self.timer = QTimer(self)
         self.timer.setInterval(TICK_MS)
         self.timer.timeout.connect(self.tick)
@@ -641,7 +644,46 @@ class MiniViews(QObject):
             "alerts": [a for a in self.alerts(account)["alerts"] if a.get("ticker") == ticker],
             "history": self.history(account, ticker),
             "notes": self.notes(account, ticker),
+            "news": self.news(ticker),
             "fav": self.fav_info(account, ticker)}
+
+    def news(self, ticker):
+        """The Ticker tab's News: the desktop's News panel's list (its right side left out), 6 months of it, newest
+        first: rows {"t" (yyyy-mm-dd HH:MM), "k" (kind), "x" (text), "w" (a warning), "a" (days ago), "f" (its kinds),
+        "alt" (a filter's index -> [kind, text]: the line shown with it, when not the same)}, and "sum" (days -> the
+        months in a line). Read again every NEWS_S."""
+        import time as _time
+        from datetime import datetime
+        from otc_news_panel import FILTERS, RANGES, line_of
+        now = _time.time()
+        got = self.news_read.get(ticker)
+        if got and now - got[0] < NEWS_S:
+            return got[1]
+        w = self.win
+        rows = []
+        for d in (w.news_of(ticker, 180) or [])[:NEWS_ROWS]:
+            kind, text = line_of(d)
+            try:
+                age = (datetime.now() - datetime.fromisoformat(str(d.get("time"))[:19])).days
+            except ValueError:
+                age = 0
+            row = {"t": str(d.get("time", "")).replace("T", " ")[:16], "k": kind, "x": text,
+                   "w": d.get("level") == "warn", "a": age, "f": sorted({f.get("kind") for f in d.get("flags") or []
+                                                                       if f.get("kind")})}
+            alt = {}
+            for i, (_name, value) in enumerate(FILTERS):
+                if isinstance(value, set) and line_of(d, value) != (kind, text):
+                    alt[str(i)] = list(line_of(d, value))
+            if alt:
+                row["alt"] = alt
+            rows.append(row)
+        out = {"rows": rows, "sum": {str(days): w.news_history(ticker, days) for _n, days in RANGES},
+               "filters": [[name, sorted(v) if isinstance(v, set) else v] for name, v in FILTERS],
+               "ranges": [list(r) for r in RANGES]}
+        self.news_read[ticker] = (now, out)
+        for t in [t for t, (at, _o) in self.news_read.items() if now - at > 600]:
+            del self.news_read[t]       # (tickers no phone shows now)
+        return out
 
     def fav_info(self, account, ticker):
         """The ticker's favorites group (the star beside its name; none: a hollow one), and the groups to choose."""

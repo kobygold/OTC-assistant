@@ -59,6 +59,21 @@ button { font-family: inherit; color: inherit; }
   outline: none; }
 .notesBox:focus { border-color: #4a525a; }
 .kbRoom { height: 50vh; }
+/* the Ticker tab's News (the desktop's News panel's list) */
+.nwWeb { background: #1d2125; color: #c8d0d8; border: 1px solid #2c3136; border-radius: 8px; font: inherit; font-size: 14px;
+  padding: 4px 10px; }
+.nwSum { color: var(--gold); font-weight: 700; font-size: 15px; margin-bottom: 8px; }
+.nwSegs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.nwSegs button { height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid #2c3136; background: #1d2125;
+  color: var(--dim); font: inherit; font-size: 14px; font-weight: 700; white-space: nowrap; }
+.nwSegs button.on { background: #3a4a5a; color: #fff; border-color: #4a5a6a; }
+.nwList { margin-top: 4px; }
+.nwRow { border-top: 1px solid #2c3136; padding: 7px 0; color: #d8d8d8; }
+.nwRow.warn { color: #ff6060; }
+.nwTop { display: flex; gap: 10px; align-items: baseline; font-size: 14px; }
+.nwDate { color: #8a8a8a; font-family: var(--mono); }
+.nwKind { font-weight: 700; }
+.nwText { font-size: 15.5px; margin-top: 2px; overflow-wrap: anywhere; }
 .favStar { background: none; border: 0; padding: 0 2px 0 0; display: inline-flex; align-items: center; cursor: pointer; }
 .favPick { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 10px 0 4px; }
 .favPick button { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; border-radius: 10px;

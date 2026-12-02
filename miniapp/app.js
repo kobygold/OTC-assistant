@@ -275,6 +275,7 @@ function renderCard(view) {
   out += `<div class="box"><div class="boxHead"><b>${view.steps ? "ATM trade" : "No ATM trade"}</b>${stepsSvg(view.steps, 8, 24)}</div>` +
     (ck.order_lines || []).map(l => `<div class="orderLine">${orderLine(l)}</div>`).join("") + resultLine(view.result) + `</div>`;
   out += renderHistory(view.history);
+  out += renderTickerNews(view);
   out += renderNotes(view);
   out += renderQuickAlert(view);
   out += `<div class="rowBtns" style="margin:0 0 8px"><button data-addalert="${esc(view.ticker)}" style="background:#1d2125;color:#e3b23c;border:1px solid #2c3136">🔔 Add alert</button></div>`;
@@ -311,6 +312,31 @@ function tickerAlerts(view) {
 const QA_NAMES = { bid: "Bid", ask: "Ask" };
 // (the Bid falling to the price, the Ask rising to it)
 const QA_CONDS = { bid: "le", ask: "ge" }, QA_SIGNS = { bid: "≤", ask: "≥" };
+// the ticker's news (the desktop's News panel's list, its right side left out): the filters and the range (1M / 3M /
+// 6M) as there, a warning red; S.nw: the filter and range chosen (kept from ticker to ticker)
+const NEWS_FIRST = 10;     // (the newest shown; Show all: the rest)
+function renderTickerNews(view) {
+  const n = view.news;
+  if (!n) return "";
+  const st = S.nw || (S.nw = { f: 0, d: 180 });
+  const [, fv] = n.filters[st.f] || n.filters[0];
+  const rows = n.rows.filter(r => r.a < st.d && (fv == null || (fv === "warn" ? r.w : r.f.some(k => fv.includes(k)))));
+  const sum = n.sum[String(st.d)];
+  const months = st.d / 30;
+  let out = `<div class="box"><div class="boxHead"><b>News</b>` +
+    `<button class="nwWeb" data-nweb="${esc(view.ticker)}">OTC Markets ↗</button></div>` +
+    `<div class="nwSum">${esc(sum || `No news in ${months} month${months > 1 ? "s" : ""}`)}</div>` +
+    `<div class="nwSegs">` + n.filters.map(([name], i) => `<button data-nf="${i}" class="${i === st.f ? "on" : ""}">${esc(name)}</button>`).join("") + `</div>` +
+    `<div class="nwSegs nwRanges">` + n.ranges.map(([name, d]) => `<button data-nr="${d}" class="${d === st.d ? "on" : ""}">${esc(name)}</button>`).join("") + `</div>`;
+  if (!rows.length) return out + `<div class="dim" style="margin-top:8px">No news of ${esc(view.ticker)} in the news channel in this range.</div></div>`;
+  const shown = st.all ? rows : rows.slice(0, NEWS_FIRST);
+  return out + `<div class="nwList">` + shown.map(r => {
+    const [k, x] = (r.alt && r.alt[String(st.f)]) || [r.k, r.x];
+    return `<div class="nwRow${r.w ? " warn" : ""}"><div class="nwTop"><span class="nwDate">${esc(r.t)}</span>` +
+      `<span class="nwKind">${r.w ? "⚠️" : "📰"} ${esc(k)}</span></div><div class="nwText">${esc(x)}</div></div>`;
+  }).join("") + `</div>` + (rows.length > NEWS_FIRST ? `<div class="rowBtns" style="margin-top:6px"><button data-nall="1" ` +
+    `style="background:#1d2125;color:#c8d0d8;border:1px solid #2c3136">${st.all ? `Show the newest ${NEWS_FIRST}` : `Show all ${rows.length}`}</button></div>` : "") + `</div>`;
+}
 // the favorite's notes (the desktop's Favorites Notes): saved when the box is left
 function renderNotes(view) {
   const n = view.notes;
@@ -1089,7 +1115,7 @@ function setup() {
   });
   for (const ev of ["pointerup", "pointercancel"]) document.addEventListener(ev, stepHoldEnd);
   document.addEventListener("click", (e) => {
-    const t = e.target.closest("[data-favstar],[data-favset],[data-favrm],[data-qaok],[data-qano],[data-qastep],[data-qaset],[data-fills],[data-shot],[data-online],[data-sfstep],[data-scanfilters],[data-scanf],[data-favseg],[data-scan],[data-scantk],[data-news],[data-accts],[data-dlg],[data-op],[data-check],[data-choice],[data-mark],[data-edtool],[data-addalert],[data-alert],[data-alertdo],[data-act],[data-cell],[data-limit],[data-seg],[data-show],[data-showall],[data-tab],[data-range],[data-open],[data-ticker],[data-soon],[data-tip],[data-acct],#sheet");
+    const t = e.target.closest("[data-nf],[data-nr],[data-nall],[data-nweb],[data-favstar],[data-favset],[data-favrm],[data-qaok],[data-qano],[data-qastep],[data-qaset],[data-fills],[data-shot],[data-online],[data-sfstep],[data-scanfilters],[data-scanf],[data-favseg],[data-scan],[data-scantk],[data-news],[data-accts],[data-dlg],[data-op],[data-check],[data-choice],[data-mark],[data-edtool],[data-addalert],[data-alert],[data-alertdo],[data-act],[data-cell],[data-limit],[data-seg],[data-show],[data-showall],[data-tab],[data-range],[data-open],[data-ticker],[data-soon],[data-tip],[data-acct],#sheet");
     if (!t) return;
     if (t.dataset.dlg === "close" && S.edit) { S.edit = null; S.act = null; sheet(""); return; }
     if (t.dataset.dlg || t.dataset.op || t.dataset.check || t.dataset.choice) { onDialogTap(t); return; }
@@ -1120,6 +1146,14 @@ function setup() {
       sheet(`<div class="dlgTitle">Set Alert for ${esc(S.qa.ticker)}: ${QA_NAMES[f]} ${QA_SIGNS[f]} ${esc(fp(v))}</div>` +
         `<div class="rowBtns"><button data-qano="1" style="background:#1d2125;color:#e6e9ec;border:1px solid #2c3136">Cancel</button>` +
         `<button data-qaok="1" style="background:#1c8a3e;color:#fff">OK</button></div>`);
+      return;
+    }
+    if (t.dataset.nf != null) { S.nw = Object.assign(S.nw || { d: 180 }, { f: Number(t.dataset.nf) }); render(); return; }
+    if (t.dataset.nr != null) { S.nw = Object.assign(S.nw || { f: 0 }, { d: Number(t.dataset.nr) }); render(); return; }
+    if (t.dataset.nall) { S.nw = Object.assign(S.nw || { f: 0, d: 180 }, { all: !(S.nw && S.nw.all) }); render(); return; }
+    if (t.dataset.nweb) {
+      const url = `https://www.otcmarkets.com/stock/${encodeURIComponent(t.dataset.nweb)}/news`;
+      if (TG && TG.openLink) TG.openLink(url); else window.open(url, "_blank");
       return;
     }
     if (t.dataset.favstar) {
