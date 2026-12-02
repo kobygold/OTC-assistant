@@ -269,14 +269,13 @@ function renderQuickAlert(view) {
   const q = view.quote || {};
   if (!S.qa || S.qa.ticker !== view.ticker) {
     const start = q.last != null ? q.last : q.bid;
-    S.qa = { ticker: view.ticker, value: start != null ? fp(start) : "", cond: "ge" };
+    S.qa = { ticker: view.ticker, value: start != null ? fp(start) : "" };
   }
-  return `<div class="box"><div class="boxHead"><b>Quick alert</b><span class="l2note">Then tap Bid / Price / Ask</span></div>` +
+  return `<div class="box"><div class="boxHead"><b>Quick alert</b><span class="l2note">Then tap Bid or Ask</span></div>` +
     `<div class="qaRow"><button class="qaStep" data-qastep="-1" aria-label="Lower">−</button>` +
     `<input id="qaVal" class="qaVal" type="text" inputmode="decimal" autocomplete="off" value="${esc(S.qa.value)}">` +
     `<button class="qaStep" data-qastep="1" aria-label="Higher">+</button></div>` +
-    `<div class="qaRow"><button class="qaCond" data-qacond="1" aria-label="At or above / at or below">${S.qa.cond === "ge" ? "≥" : "≤"}</button>` +
-    ["bid:Bid", "last:Price", "ask:Ask"].map(x => { const [f, n] = x.split(":"); return `<button class="qaSet" data-qaset="${f}">${n}</button>`; }).join("") +
+    `<div class="qaRow">` + ["bid", "ask"].map(f => `<button class="qaSet" data-qaset="${f}">${QA_NAMES[f]} ${QA_SIGNS[f]}</button>`).join("") +
     `</div>` + tickerAlerts(view) + `</div>`;
 }
 // the ticker's alerts (this account's): each as the Alerts tab's (a tap: Edit / Turn on again / Delete)
@@ -290,7 +289,9 @@ function tickerAlerts(view) {
       `<div><div style="${on ? "" : "color:#8a8a8a"}">${esc(a.text)}</div><div class="dim">${esc(sub)}</div></div></div>`;
   }).join("") + `</div>`;
 }
-const QA_NAMES = { bid: "Bid", last: "Price", ask: "Ask" };
+const QA_NAMES = { bid: "Bid", ask: "Ask" };
+// (the Bid falling to the price, the Ask rising to it)
+const QA_CONDS = { bid: "le", ask: "ge" }, QA_SIGNS = { bid: "≤", ask: "≥" };
 // the favorite's notes (the desktop's Favorites Notes): saved when the box is left
 function renderNotes(view) {
   const n = view.notes;
@@ -1068,7 +1069,7 @@ function setup() {
   });
   for (const ev of ["pointerup", "pointercancel"]) document.addEventListener(ev, stepHoldEnd);
   document.addEventListener("click", (e) => {
-    const t = e.target.closest("[data-qaok],[data-qano],[data-qastep],[data-qacond],[data-qaset],[data-fills],[data-shot],[data-online],[data-sfstep],[data-scanfilters],[data-scanf],[data-favseg],[data-scan],[data-scantk],[data-news],[data-accts],[data-dlg],[data-op],[data-check],[data-choice],[data-mark],[data-edtool],[data-addalert],[data-alert],[data-alertdo],[data-act],[data-cell],[data-limit],[data-seg],[data-show],[data-showall],[data-tab],[data-range],[data-open],[data-ticker],[data-soon],[data-tip],[data-acct],#sheet");
+    const t = e.target.closest("[data-qaok],[data-qano],[data-qastep],[data-qaset],[data-fills],[data-shot],[data-online],[data-sfstep],[data-scanfilters],[data-scanf],[data-favseg],[data-scan],[data-scantk],[data-news],[data-accts],[data-dlg],[data-op],[data-check],[data-choice],[data-mark],[data-edtool],[data-addalert],[data-alert],[data-alertdo],[data-act],[data-cell],[data-limit],[data-seg],[data-show],[data-showall],[data-tab],[data-range],[data-open],[data-ticker],[data-soon],[data-tip],[data-acct],#sheet");
     if (!t) return;
     if (t.dataset.dlg === "close" && S.edit) { S.edit = null; S.act = null; sheet(""); return; }
     if (t.dataset.dlg || t.dataset.op || t.dataset.check || t.dataset.choice) { onDialogTap(t); return; }
@@ -1090,13 +1091,13 @@ function setup() {
       if (box) box.value = S.qa.value;
       return;
     }
-    if (t.dataset.qacond && S.qa) { S.qa.cond = S.qa.cond === "ge" ? "le" : "ge"; t.textContent = S.qa.cond === "ge" ? "≥" : "≤"; return; }
     if (t.dataset.qaset && S.qa) {
       const v = parseFloat(S.qa.value);
       if (!(v > 0)) { toast("Type a price first"); return; }
       // asked first: OK makes it
-      S.qa.ask = { ticker: S.qa.ticker, field: t.dataset.qaset, cond: S.qa.cond, value: v };
-      sheet(`<div class="dlgTitle">Set Alert for ${esc(S.qa.ticker)}: ${QA_NAMES[t.dataset.qaset]} ${S.qa.cond === "ge" ? "≥" : "≤"} ${esc(String(v))}</div>` +
+      const f = t.dataset.qaset;
+      S.qa.ask = { ticker: S.qa.ticker, field: f, cond: QA_CONDS[f], value: v };
+      sheet(`<div class="dlgTitle">Set Alert for ${esc(S.qa.ticker)}: ${QA_NAMES[f]} ${QA_SIGNS[f]} ${esc(String(v))}</div>` +
         `<div class="rowBtns"><button data-qano="1" style="background:#1d2125;color:#e6e9ec;border:1px solid #2c3136">Cancel</button>` +
         `<button data-qaok="1" style="background:#1c8a3e;color:#fff">OK</button></div>`);
       return;

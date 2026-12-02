@@ -63,7 +63,6 @@ button { font-family: inherit; color: inherit; }
 .qaRow button { flex: 1; min-height: 44px; border-radius: 10px; border: 1px solid #2c3136; background: #1d2125;
   color: var(--text); font: inherit; font-size: 17px; font-weight: 700; }
 .qaRow .qaStep { flex: 0 0 52px; font-size: 24px; }
-.qaRow .qaCond { flex: 0 0 52px; color: #e3b23c; font-size: 22px; }
 .qaRow .qaSet { color: #e3b23c; }
 .qaVal { flex: 1; min-width: 0; text-align: center; border-radius: 10px; border: 1px solid #2c3136; background: #1b1e21;
   color: var(--text); font-family: var(--mono); font-size: 20px; font-weight: 700; outline: none; }
