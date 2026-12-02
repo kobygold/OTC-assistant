@@ -275,10 +275,10 @@ function renderCard(view) {
   out += `<div class="box"><div class="boxHead"><b>${view.steps ? "ATM trade" : "No ATM trade"}</b>${stepsSvg(view.steps, 8, 24)}</div>` +
     (ck.order_lines || []).map(l => `<div class="orderLine">${orderLine(l)}</div>`).join("") + resultLine(view.result) + `</div>`;
   out += renderHistory(view.history);
-  out += renderTickerNews(view);
   out += renderNotes(view);
   out += renderQuickAlert(view);
   out += `<div class="rowBtns" style="margin:0 0 8px"><button data-addalert="${esc(view.ticker)}" style="background:#1d2125;color:#e3b23c;border:1px solid #2c3136">🔔 Add alert</button></div>`;
+  out += renderTickerNews(view);         // (the last section)
   return out + `<div class="kbRoom"></div></div>`;     // (room to scroll the notes over the phone's keyboard)
 }
 // the quick alert: a price (- / + a tick), at or above / at or below, then Bid / Price / Ask makes it
