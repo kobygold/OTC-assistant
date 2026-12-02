@@ -347,6 +347,41 @@ class MiniOrders(QObject):
         QTimer.singleShot(0, self.views.tick)
         return {"state": "done", "sent": False, "changed": True, "what": "Notes", "messages": [], "nothing": True}
 
+    def quick_alert(self, account, act):
+        """The Ticker tab's quick alert: the Bid / Price (last) / Ask at or above / at or below a price, made at once
+        (no dialog) in the phone's account's alerts (shared: the main server checks them)."""
+        import secrets
+        import socket
+        import time
+        from datetime import datetime
+
+        import otc_alerts
+        from otc_miniapp import TICKER
+        w = self.win
+        ticker, field, cond = str(act.get("ticker") or ""), act.get("field"), act.get("cond")
+        try:
+            value = round(float(act.get("value")), 6)
+        except (TypeError, ValueError):
+            value = 0.0
+        if not TICKER.fullmatch(ticker):
+            return self.note("No ticker.", "Alert")
+        if field not in ("bid", "last", "ask") or cond not in ("ge", "le"):
+            return self.note("Not an alert the phone makes.", "Alert")
+        if not value > 0:
+            return self.note("Type a price first.", "Alert")
+        if not account or not getattr(w, "shared_imported", False):
+            return self.note("The alerts aren't ready on the main server's app yet: try again soon.", "Alert")
+        a = {"id": f"{ticker}-{int(time.time() * 1000)}-{secrets.token_hex(2)}", "ticker": ticker, "field": field,
+             "cond": cond, "value": value, "state": "active", "created": datetime.now().isoformat(timespec="seconds"),
+             "by": socket.gethostname(), "note": "Made on the Mini App"}
+        w.shared.put(f"{otc_alerts.PREFIX}{account}/{a['id']}", a)
+        if account == w.shared_account():
+            w.alerts_refresh()
+        self.views.sent.clear()
+        QTimer.singleShot(0, self.views.tick)
+        return {"state": "done", "sent": False, "changed": True, "what": f"{ticker} {otc_alerts.describe(a)}",
+                "messages": [], "nothing": True}
+
     @staticmethod
     def note(text, title="Orders", icon="warning"):
         return {"state": "done", "sent": False, "messages": [{"icon": icon, "title": title, "text": text}]}
@@ -363,6 +398,8 @@ class MiniOrders(QObject):
                     "messages": [{"icon": "info", "title": "Screenshot", "text": text}]}
         if act.get("kind") == "notes":          # a favorite's notes: no order
             return self.save_notes(account, act)
+        if act.get("kind") == "qalert":         # the Ticker tab's quick alert: no order
+            return self.quick_alert(account, act)
         if account != atm.chosen_account():
             return self.note(f"Orders from the phone go to the account chosen on the main server's app "
                              f"(...{atm.chosen_account()}): choose ...{account} there first.")

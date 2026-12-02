@@ -259,8 +259,25 @@ function renderCard(view) {
     (ck.order_lines || []).map(l => `<div class="orderLine">${orderLine(l)}</div>`).join("") + resultLine(view.result) + `</div>`;
   out += renderHistory(view.history);
   out += renderNotes(view);
+  out += renderQuickAlert(view);
   out += `<div class="rowBtns" style="margin:0 0 8px"><button data-addalert="${esc(view.ticker)}" style="background:#1d2125;color:#e3b23c;border:1px solid #2c3136">🔔 Add alert</button></div>`;
   return out + `<div class="kbRoom"></div></div>`;     // (room to scroll the notes over the phone's keyboard)
+}
+// the quick alert: a price (- / + a tick), at or above / at or below, then Bid / Price / Ask makes it
+function qaTick(v) { return v < 1 ? 0.0001 : 0.01; }
+function renderQuickAlert(view) {
+  const q = view.quote || {};
+  if (!S.qa || S.qa.ticker !== view.ticker) {
+    const start = q.last != null ? q.last : q.bid;
+    S.qa = { ticker: view.ticker, value: start != null ? fp(start) : "", cond: "ge" };
+  }
+  return `<div class="box"><div class="boxHead"><b>Quick alert</b><span class="l2note">Then tap Bid / Price / Ask</span></div>` +
+    `<div class="qaRow"><button class="qaStep" data-qastep="-1" aria-label="Lower">−</button>` +
+    `<input id="qaVal" class="qaVal" type="text" inputmode="decimal" autocomplete="off" value="${esc(S.qa.value)}">` +
+    `<button class="qaStep" data-qastep="1" aria-label="Higher">+</button></div>` +
+    `<div class="qaRow"><button class="qaCond" data-qacond="1" aria-label="At or above / at or below">${S.qa.cond === "ge" ? "≥" : "≤"}</button>` +
+    ["bid:Bid", "last:Price", "ask:Ask"].map(x => { const [f, n] = x.split(":"); return `<button class="qaSet" data-qaset="${f}">${n}</button>`; }).join("") +
+    `</div></div>`;
 }
 // the favorite's notes (the desktop's Favorites Notes): saved when the box is left
 function renderNotes(view) {
@@ -774,7 +791,7 @@ function localSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* (pr
 function render() {
   const screen = document.getElementById("screen");
   const typing = document.activeElement && document.activeElement.classList &&
-    (document.activeElement.classList.contains("ckIn") || document.activeElement.id === "tkq" || document.activeElement.id === "notesBox");
+    (document.activeElement.classList.contains("ckIn") || document.activeElement.id === "tkq" || document.activeElement.id === "notesBox" || document.activeElement.id === "qaVal");
   if (typing || Z.g) { S.later = true; return; }       // (drawn once the box is left, or the chart let go)
   const v = (what) => S.views[what + "/" + S.account];
   let html;
@@ -860,6 +877,7 @@ function showAct() {
     return;
   }
   // the notes saved: a note that goes by itself
+  if (a && a.act.kind === "qalert" && a.done && !(a.done.messages || []).length) { S.act = null; toast(`<b>🔔 Alert made:</b> ${esc(a.done.what || "")}`); return; }
   if (a && a.act.kind === "notes" && a.done && !(a.done.messages || []).length) { S.act = null; toast(`<b><span style="color:#1db31d">✔\uFE0E</span> Notes saved</b>`); return; }
   // a quiet change (the checklist's): its sheet stays, unless a dialog or a message comes
   if (a && a.quiet && !a.dialog && !(a.done && (a.done.messages || []).length)) { if (a.done) S.act = null; showEdit(); return; }
@@ -1038,7 +1056,7 @@ function setup() {
   });
   for (const ev of ["pointerup", "pointercancel"]) document.addEventListener(ev, stepHoldEnd);
   document.addEventListener("click", (e) => {
-    const t = e.target.closest("[data-fills],[data-shot],[data-online],[data-sfstep],[data-scanfilters],[data-scanf],[data-favseg],[data-scan],[data-scantk],[data-news],[data-accts],[data-dlg],[data-op],[data-check],[data-choice],[data-mark],[data-edtool],[data-addalert],[data-alert],[data-alertdo],[data-act],[data-cell],[data-limit],[data-seg],[data-show],[data-showall],[data-tab],[data-range],[data-open],[data-ticker],[data-soon],[data-tip],[data-acct],#sheet");
+    const t = e.target.closest("[data-qastep],[data-qacond],[data-qaset],[data-fills],[data-shot],[data-online],[data-sfstep],[data-scanfilters],[data-scanf],[data-favseg],[data-scan],[data-scantk],[data-news],[data-accts],[data-dlg],[data-op],[data-check],[data-choice],[data-mark],[data-edtool],[data-addalert],[data-alert],[data-alertdo],[data-act],[data-cell],[data-limit],[data-seg],[data-show],[data-showall],[data-tab],[data-range],[data-open],[data-ticker],[data-soon],[data-tip],[data-acct],#sheet");
     if (!t) return;
     if (t.dataset.dlg === "close" && S.edit) { S.edit = null; S.act = null; sheet(""); return; }
     if (t.dataset.dlg || t.dataset.op || t.dataset.check || t.dataset.choice) { onDialogTap(t); return; }
@@ -1051,6 +1069,22 @@ function setup() {
       return;
     }
     if (t.dataset.addalert) { startAct({ kind: "alert", do: "add", ticker: t.dataset.addalert }); return; }
+    if (t.dataset.qastep && S.qa) {        // (the box changed in place: no drawing while it's used)
+      const v = parseFloat(S.qa.value) || 0, d = Number(t.dataset.qastep);
+      const tick = d < 0 ? qaTick(v - 1e-9) : qaTick(v);
+      const n = Math.max(0, Math.round((v + d * tick) * 1e6) / 1e6);
+      S.qa.value = n ? fp(n) : "";
+      const box = document.getElementById("qaVal");
+      if (box) box.value = S.qa.value;
+      return;
+    }
+    if (t.dataset.qacond && S.qa) { S.qa.cond = S.qa.cond === "ge" ? "le" : "ge"; t.textContent = S.qa.cond === "ge" ? "≥" : "≤"; return; }
+    if (t.dataset.qaset && S.qa) {
+      const v = parseFloat(S.qa.value);
+      if (!(v > 0)) { toast("Type a price first"); return; }
+      startAct({ kind: "qalert", ticker: S.qa.ticker, field: t.dataset.qaset, cond: S.qa.cond, value: v }, true);
+      return;
+    }
     if (t.dataset.alert) {
       const a = ((S.views["alerts/" + S.account] || {}).alerts || []).find(x => x.id === t.dataset.alert);
       if (!a) return;
@@ -1154,6 +1188,7 @@ function setup() {
   document.addEventListener("input", (e) => {
     if (e.target.id === "flt") { S.filter = e.target.value; render(); }
     if (e.target.id === "tkq") S.tkq = e.target.value;
+    if (e.target.id === "qaVal" && S.qa) S.qa.value = e.target.value.trim();
   });
   // the Ticker tab's search: Enter / Open opens the ticker typed
   document.addEventListener("submit", (e) => {
@@ -1170,7 +1205,7 @@ function setup() {
   document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.classList.contains("ckIn")) e.target.blur(); });
   document.addEventListener("focusout", (e) => {
     const b = e.target;
-    if (b.id === "tkq") { setTimeout(() => { if (S.later) { S.later = false; render(); } }, 0); return; }
+    if (b.id === "tkq" || b.id === "qaVal") { setTimeout(() => { if (S.later) { S.later = false; render(); } }, 0); return; }
     if (b.id === "notesBox") {      // the notes: saved when the box is left (changed)
       if (b.value.trim() !== b.dataset.orig.trim()) startAct({ kind: "notes", ticker: b.dataset.tickerNotes, text: b.value.trim() }, true);
       setTimeout(() => { if (S.later) { S.later = false; render(); } }, 0);
