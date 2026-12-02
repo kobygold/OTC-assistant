@@ -638,6 +638,7 @@ class MiniViews(QObject):
                      "note": note},
             "checklist": checklist_view(panel),
             "result": self.result(panel.atm, e),
+            "alerts": [a for a in self.alerts(account)["alerts"] if a.get("ticker") == ticker],
             "history": self.history(account, ticker),
             "notes": self.notes(account, ticker)}
 

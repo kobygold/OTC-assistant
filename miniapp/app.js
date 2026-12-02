@@ -277,8 +277,20 @@ function renderQuickAlert(view) {
     `<button class="qaStep" data-qastep="1" aria-label="Higher">+</button></div>` +
     `<div class="qaRow"><button class="qaCond" data-qacond="1" aria-label="At or above / at or below">${S.qa.cond === "ge" ? "≥" : "≤"}</button>` +
     ["bid:Bid", "last:Price", "ask:Ask"].map(x => { const [f, n] = x.split(":"); return `<button class="qaSet" data-qaset="${f}">${n}</button>`; }).join("") +
-    `</div></div>`;
+    `</div>` + tickerAlerts(view) + `</div>`;
 }
+// the ticker's alerts (this account's): each as the Alerts tab's (a tap: Edit / Turn on again / Delete)
+function tickerAlerts(view) {
+  const list = view.alerts || [];
+  if (!list.length) return `<div class="dim qaNone">No alerts of ${esc(view.ticker)} yet.</div>`;
+  return `<div class="qaList">` + list.map(a => {
+    const on = a.state === "active";
+    const sub = on ? "Active" : "Fired " + String(a.triggered_at || "").replace("T", " ").slice(5, 16) + (a.triggered_value != null ? " · at " + a.triggered_value : "");
+    return `<div class="alert" data-alert="${esc(a.id)}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="${on ? "#e3b23c" : "#5c6670"}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${TABS.find(x => x.id === "alerts").icon}"/></svg>` +
+      `<div><div style="${on ? "" : "color:#8a8a8a"}">${esc(a.text)}</div><div class="dim">${esc(sub)}</div></div></div>`;
+  }).join("") + `</div>`;
+}
+const QA_NAMES = { bid: "Bid", last: "Price", ask: "Ask" };
 // the favorite's notes (the desktop's Favorites Notes): saved when the box is left
 function renderNotes(view) {
   const n = view.notes;
@@ -668,7 +680,7 @@ function renderAlerts(view) {
     const on = a.state === "active";
     const sub = on ? "Active" + (a.created ? " · since " + String(a.created).replace("T", " ").slice(0, 16) : "") :
       "Fired " + String(a.triggered_at || "").replace("T", " ").slice(0, 16) + (a.triggered_value != null ? " · at " + a.triggered_value : "");
-    return `<div class="alert" data-alert="${esc(a.id)}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="${on ? "#e3b23c" : "#5c6670"}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${TABS[5].icon}"/></svg>` +
+    return `<div class="alert" data-alert="${esc(a.id)}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="${on ? "#e3b23c" : "#5c6670"}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${TABS.find(x => x.id === "alerts").icon}"/></svg>` +
       `<div><div><b style="color:#e3b23c">${esc(a.ticker)}</b> ${esc(a.text)}</div><div class="dim">${esc(sub)}</div></div></div>`;
   }).join("") + `</div><div class="note">Tap an alert to change it. Add one from a ticker's card (Add alert).</div>`;
 }
@@ -1056,7 +1068,7 @@ function setup() {
   });
   for (const ev of ["pointerup", "pointercancel"]) document.addEventListener(ev, stepHoldEnd);
   document.addEventListener("click", (e) => {
-    const t = e.target.closest("[data-qastep],[data-qacond],[data-qaset],[data-fills],[data-shot],[data-online],[data-sfstep],[data-scanfilters],[data-scanf],[data-favseg],[data-scan],[data-scantk],[data-news],[data-accts],[data-dlg],[data-op],[data-check],[data-choice],[data-mark],[data-edtool],[data-addalert],[data-alert],[data-alertdo],[data-act],[data-cell],[data-limit],[data-seg],[data-show],[data-showall],[data-tab],[data-range],[data-open],[data-ticker],[data-soon],[data-tip],[data-acct],#sheet");
+    const t = e.target.closest("[data-qaok],[data-qano],[data-qastep],[data-qacond],[data-qaset],[data-fills],[data-shot],[data-online],[data-sfstep],[data-scanfilters],[data-scanf],[data-favseg],[data-scan],[data-scantk],[data-news],[data-accts],[data-dlg],[data-op],[data-check],[data-choice],[data-mark],[data-edtool],[data-addalert],[data-alert],[data-alertdo],[data-act],[data-cell],[data-limit],[data-seg],[data-show],[data-showall],[data-tab],[data-range],[data-open],[data-ticker],[data-soon],[data-tip],[data-acct],#sheet");
     if (!t) return;
     if (t.dataset.dlg === "close" && S.edit) { S.edit = null; S.act = null; sheet(""); return; }
     if (t.dataset.dlg || t.dataset.op || t.dataset.check || t.dataset.choice) { onDialogTap(t); return; }
@@ -1082,11 +1094,23 @@ function setup() {
     if (t.dataset.qaset && S.qa) {
       const v = parseFloat(S.qa.value);
       if (!(v > 0)) { toast("Type a price first"); return; }
-      startAct({ kind: "qalert", ticker: S.qa.ticker, field: t.dataset.qaset, cond: S.qa.cond, value: v }, true);
+      // asked first: OK makes it
+      S.qa.ask = { ticker: S.qa.ticker, field: t.dataset.qaset, cond: S.qa.cond, value: v };
+      sheet(`<div class="dlgTitle">Set Alert for ${esc(S.qa.ticker)}: ${QA_NAMES[t.dataset.qaset]} ${S.qa.cond === "ge" ? "≥" : "≤"} ${esc(String(v))}</div>` +
+        `<div class="rowBtns"><button data-qano="1" style="background:#1d2125;color:#e6e9ec;border:1px solid #2c3136">Cancel</button>` +
+        `<button data-qaok="1" style="background:#1c8a3e;color:#fff">OK</button></div>`);
+      return;
+    }
+    if (t.dataset.qano) { if (S.qa) S.qa.ask = null; sheet(""); return; }
+    if (t.dataset.qaok) {
+      const ask = S.qa && S.qa.ask;
+      sheet("");
+      if (ask) { S.qa.ask = null; startAct(Object.assign({ kind: "qalert" }, ask), true); }
       return;
     }
     if (t.dataset.alert) {
-      const a = ((S.views["alerts/" + S.account] || {}).alerts || []).find(x => x.id === t.dataset.alert);
+      const a = ((S.views["alerts/" + S.account] || {}).alerts || []).find(x => x.id === t.dataset.alert) ||
+        ((S.views["card/" + S.account + "/" + S.ticker] || {}).alerts || []).find(x => x.id === t.dataset.alert);
       if (!a) return;
       sheet(`<div class="dlgTitle">${esc(a.ticker)} ${esc(a.text)}</div><div class="rowBtns">` +
         `<button data-alertdo="edit" data-id="${esc(a.id)}" style="background:#2f6fe0;color:#fff">Edit…</button>` +
