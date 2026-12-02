@@ -640,7 +640,17 @@ class MiniViews(QObject):
             "result": self.result(panel.atm, e),
             "alerts": [a for a in self.alerts(account)["alerts"] if a.get("ticker") == ticker],
             "history": self.history(account, ticker),
-            "notes": self.notes(account, ticker)}
+            "notes": self.notes(account, ticker),
+            "fav": self.fav_info(account, ticker)}
+
+    def fav_info(self, account, ticker):
+        """The ticker's favorites group (the star beside its name; none: a hollow one), and the groups to choose."""
+        from otc_daily_gui import FAV_GROUPS
+        fav = self.favs_of(account).get(ticker)
+        g = fav.get("group") if isinstance(fav, dict) else None
+        return {"group": g if g in FAV_GROUPS else None, "name": FAV_GROUPS.get(g, ("", ""))[0],
+                "color": FAV_GROUPS.get(g, ("", ""))[1],
+                "groups": [[n, name, color] for n, (name, color) in FAV_GROUPS.items()]}
 
     @staticmethod
     def result(atm, e):

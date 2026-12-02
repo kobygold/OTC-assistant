@@ -71,6 +71,23 @@ function stepsSvg(steps, r, gap, off) {     // (off: a canceled trade's - its �
 function star(color, size) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><path d="${TABS[0].icon}" fill="${esc(color)}"/></svg>`;
 }
+// the Ticker tab's star: its favorites group's (hollow: not a favorite); a tap chooses the group
+function hollowStar(size) {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><path d="${TABS[0].icon}" fill="none" stroke="#8a929b" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
+}
+function favStar(view) {
+  const f = view.fav;
+  if (!f) return "";
+  return `<button class="favStar" data-favstar="${esc(view.ticker)}" aria-label="${f.group ? esc(`Favorites ${f.group} (${f.name}): change`) : "Add to the favorites"}">` +
+    (f.group ? star(f.color, 28) : hollowStar(28)) + `</button>`;
+}
+function favSheet(view) {
+  const f = view.fav, t = view.ticker;
+  return `<div class="dlgTitle">${esc(t)}: ${f.group ? `Favorites ${f.group} (${esc(f.name)})` : "not a favorite"}</div>` +
+    `<div class="favPick">` + f.groups.map(([g, name, color]) =>
+      `<button data-favset="${g}" data-fticker="${esc(t)}"${g === f.group ? ' class="cur"' : ""}>${star(color, 22)}<span>${g} ${esc(name)}${g === f.group ? " ✓" : ""}</span></button>`).join("") + `</div>` +
+    (f.group ? `<div class="rowBtns"><button data-favset="0" data-fticker="${esc(t)}" style="background:#c62f3c;color:#fff">Remove from favorites</button></div>` : "");
+}
 function riskBadge(risk, size) {
   if (!risk) return "";
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" role="img" aria-label="${esc(risk.tip)}"><circle cx="12" cy="12" r="10" fill="${esc(risk.color)}"/>` +
@@ -245,7 +262,7 @@ function renderCard(view) {
   const chgColor = chg > 0 ? "#1db31d" : chg < 0 ? "#e0404f" : "#9aa3ad";
   let out = `<div class="cardPage">`;
   const last = (view.history || {}).latest;      // (its newest ATM trade's steps, if it had one)
-  out += `<div class="priceRow"><div><div class="bigTk">${esc(view.ticker)} ${riskBadge(view.risk, 18)}` +
+  out += `<div class="priceRow"><div><div class="bigTk">${favStar(view)}${esc(view.ticker)} ${riskBadge(view.risk, 18)}` +
     (last && last.steps ? `<span class="tkSteps" data-tip="${esc("Its latest ATM trade: " + (last.state || ""))}">${stepsSvg(last.steps, 10, 26, last.off)}</span>` : "") + `</div>` +
     `<div class="bigPrice" style="color:${moveColor(view.moved.last)}">${esc(fp(q.last))}` +
     (chg != null ? ` <span style="color:${chgColor}">${esc(fchg(chg))} ${(chg / q.close * 100).toFixed(2)}%</span>` : "") + `</div></div>` +
@@ -892,6 +909,7 @@ function showAct() {
     return;
   }
   // the notes saved: a note that goes by itself
+  if (a && a.act.kind === "fav" && a.done && !(a.done.messages || []).length) { S.act = null; toast(`<b>★</b> ${esc(a.done.what || "")}`); return; }
   if (a && a.act.kind === "qalert" && a.done && !(a.done.messages || []).length) { S.act = null; toast(`<b>🔔 Alert made:</b> ${esc(a.done.what || "")}`); return; }
   if (a && a.act.kind === "notes" && a.done && !(a.done.messages || []).length) { S.act = null; toast(`<b><span style="color:#1db31d">✔\uFE0E</span> Notes saved</b>`); return; }
   // a quiet change (the checklist's): its sheet stays, unless a dialog or a message comes
@@ -1071,7 +1089,7 @@ function setup() {
   });
   for (const ev of ["pointerup", "pointercancel"]) document.addEventListener(ev, stepHoldEnd);
   document.addEventListener("click", (e) => {
-    const t = e.target.closest("[data-qaok],[data-qano],[data-qastep],[data-qaset],[data-fills],[data-shot],[data-online],[data-sfstep],[data-scanfilters],[data-scanf],[data-favseg],[data-scan],[data-scantk],[data-news],[data-accts],[data-dlg],[data-op],[data-check],[data-choice],[data-mark],[data-edtool],[data-addalert],[data-alert],[data-alertdo],[data-act],[data-cell],[data-limit],[data-seg],[data-show],[data-showall],[data-tab],[data-range],[data-open],[data-ticker],[data-soon],[data-tip],[data-acct],#sheet");
+    const t = e.target.closest("[data-favstar],[data-favset],[data-favrm],[data-qaok],[data-qano],[data-qastep],[data-qaset],[data-fills],[data-shot],[data-online],[data-sfstep],[data-scanfilters],[data-scanf],[data-favseg],[data-scan],[data-scantk],[data-news],[data-accts],[data-dlg],[data-op],[data-check],[data-choice],[data-mark],[data-edtool],[data-addalert],[data-alert],[data-alertdo],[data-act],[data-cell],[data-limit],[data-seg],[data-show],[data-showall],[data-tab],[data-range],[data-open],[data-ticker],[data-soon],[data-tip],[data-acct],#sheet");
     if (!t) return;
     if (t.dataset.dlg === "close" && S.edit) { S.edit = null; S.act = null; sheet(""); return; }
     if (t.dataset.dlg || t.dataset.op || t.dataset.check || t.dataset.choice) { onDialogTap(t); return; }
@@ -1104,6 +1122,24 @@ function setup() {
         `<button data-qaok="1" style="background:#1c8a3e;color:#fff">OK</button></div>`);
       return;
     }
+    if (t.dataset.favstar) {
+      const view = S.views["card/" + S.account + "/" + t.dataset.favstar];
+      if (view && view.fav) sheet(favSheet(view));
+      return;
+    }
+    if (t.dataset.favset != null) {
+      const g = Number(t.dataset.favset), tk = t.dataset.fticker;
+      if (!g) {       // (asked first: its notes go with it)
+        sheet(`<div class="dlgTitle">Remove ${esc(tk)} from the favorites?</div><div class="dim">Its notes and typed values will be lost.</div>` +
+          `<div class="rowBtns"><button data-qano="1" style="background:#1d2125;color:#e6e9ec;border:1px solid #2c3136">Cancel</button>` +
+          `<button data-favrm="${esc(tk)}" style="background:#c62f3c;color:#fff">Remove</button></div>`);
+        return;
+      }
+      sheet("");
+      startAct({ kind: "fav", ticker: tk, group: g }, true);
+      return;
+    }
+    if (t.dataset.favrm) { sheet(""); startAct({ kind: "fav", ticker: t.dataset.favrm, group: 0 }, true); return; }
     if (t.dataset.qano) { if (S.qa) S.qa.ask = null; sheet(""); return; }
     if (t.dataset.qaok) {
       const ask = S.qa && S.qa.ask;

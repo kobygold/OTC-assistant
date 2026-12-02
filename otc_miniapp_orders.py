@@ -347,6 +347,42 @@ class MiniOrders(QObject):
         QTimer.singleShot(0, self.views.tick)
         return {"state": "done", "sent": False, "changed": True, "what": "Notes", "messages": [], "nothing": True}
 
+    def set_fav(self, account, act):
+        """The Ticker tab's star: the ticker put in a favorites group (added when it isn't a favorite), or taken out
+        of the favorites (group 0: the phone asked first), in the phone's account (shared)."""
+        from otc_daily_gui import FAV_GROUPS
+        from otc_miniapp import TICKER
+        w = self.win
+        ticker = str(act.get("ticker") or "")
+        try:
+            group = int(act.get("group") or 0)
+        except (TypeError, ValueError):
+            group = -1
+        if not TICKER.fullmatch(ticker):
+            return self.note("No ticker.", "Favorites")
+        if group and group not in FAV_GROUPS:
+            return self.note("Not a favorites group.", "Favorites")
+        if account == w.shared_account() or not getattr(w, "shared_imported", False):
+            if group:
+                w.set_fav(ticker, group)
+            elif ticker in w.favs:          # (no question here: the phone asked)
+                del w.favs[ticker]
+                w.save_favs()
+                w.update_tracked()
+                QTimer.singleShot(0, lambda: w.refresh_fav_views(ticker))
+        else:
+            key = f"favorites/{account}/{ticker}"
+            fav = w.shared.get(f"favorites/{account}/").get(ticker)
+            if group:
+                w.shared.put(key, dict(fav if isinstance(fav, dict) else {}, group=group))
+            elif fav is not None:
+                w.shared.put(key, None)
+        self.views.sent.clear()
+        QTimer.singleShot(0, self.views.tick)
+        what = (f"{ticker}: Favorites {group} ({FAV_GROUPS[group][0]})" if group
+                else f"{ticker} removed from the favorites")
+        return {"state": "done", "sent": False, "changed": True, "what": what, "messages": [], "nothing": True}
+
     def quick_alert(self, account, act):
         """The Ticker tab's quick alert: the Bid / Price (last) / Ask at or above / at or below a price, made at once
         (no dialog) in the phone's account's alerts (shared: the main server checks them)."""
@@ -400,6 +436,8 @@ class MiniOrders(QObject):
             return self.save_notes(account, act)
         if act.get("kind") == "qalert":         # the Ticker tab's quick alert: no order
             return self.quick_alert(account, act)
+        if act.get("kind") == "fav":            # the Ticker tab's star: the favorites group, or none
+            return self.set_fav(account, act)
         if account != atm.chosen_account():
             return self.note(f"Orders from the phone go to the account chosen on the main server's app "
                              f"(...{atm.chosen_account()}): choose ...{account} there first.")

@@ -48,9 +48,9 @@ AUTH_MAX_AGE_S = 24 * 3600      # Telegram's signed user data is taken this long
 AUTH_WAIT_S = 10                # a phone that doesn't sign in by then is dropped
 ACCOUNTS = "telegram/accounts/"
 ACT_WAIT_S = 30                 # an order's answer from the main server's app waited this long
-ACT_KINDS = ("button", "cell", "edit", "alert", "scan", "shot", "notes", "qalert")   # orders, the checklist's editing, the
+ACT_KINDS = ("button", "cell", "edit", "alert", "scan", "shot", "notes", "qalert", "fav")   # orders, the checklist's editing, the
                                                                     # alerts, the scanner, the screenshot, the notes
-FREE_KINDS = ("alert", "scan", "shot", "notes", "qalert")     # (the alerts, the ATM scanner, the screenshot, a favorite's notes:
+FREE_KINDS = ("alert", "scan", "shot", "notes", "qalert", "fav")     # (the alerts, the ATM scanner, the screenshot, a favorite's notes:
                                                     # any linked phone; the rest:
                                         # trading allowed)
 VIEWS = ("favs", "trades", "orders", "alerts", "news", "scan")      # (and "card:<TICKER>", "chart:<TICKER>:<RANGE>")

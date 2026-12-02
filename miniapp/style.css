@@ -59,6 +59,11 @@ button { font-family: inherit; color: inherit; }
   outline: none; }
 .notesBox:focus { border-color: #4a525a; }
 .kbRoom { height: 50vh; }
+.favStar { background: none; border: 0; padding: 0 2px 0 0; display: inline-flex; align-items: center; cursor: pointer; }
+.favPick { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 10px 0 4px; }
+.favPick button { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; border-radius: 10px;
+  border: 1px solid #2c3136; background: #1d2125; color: var(--text); font: inherit; font-size: 16px; font-weight: 600; }
+.favPick button.cur { border-color: #8a929b; }
 .qaRow { display: flex; gap: 6px; margin-top: 8px; }
 .qaRow button { flex: 1; min-height: 44px; border-radius: 10px; border: 1px solid #2c3136; background: #1d2125;
   color: var(--text); font: inherit; font-size: 17px; font-weight: 700; }
