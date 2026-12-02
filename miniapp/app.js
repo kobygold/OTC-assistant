@@ -272,9 +272,11 @@ function renderQuickAlert(view) {
     S.qa = { ticker: view.ticker, value: start != null ? fp(start) : "" };
   }
   return `<div class="box"><div class="boxHead"><b>Quick alert</b><span class="l2note">Then tap Bid or Ask</span></div>` +
-    `<div class="qaRow"><button class="qaStep" data-qastep="-1" aria-label="Lower">−</button>` +
+    `<div class="qaRow"><button class="qaStep qaBig" data-qastep="-10" aria-label="Lower by 0.0010">−.001</button>` +
+    `<button class="qaStep" data-qastep="-1" aria-label="Lower">−</button>` +
     `<input id="qaVal" class="qaVal" type="text" inputmode="decimal" autocomplete="off" value="${esc(S.qa.value)}">` +
-    `<button class="qaStep" data-qastep="1" aria-label="Higher">+</button></div>` +
+    `<button class="qaStep" data-qastep="1" aria-label="Higher">+</button>` +
+    `<button class="qaStep qaBig" data-qastep="10" aria-label="Higher by 0.0010">+.001</button></div>` +
     `<div class="qaRow">` + ["bid", "ask"].map(f => `<button class="qaSet" data-qaset="${f}">${QA_NAMES[f]} ${QA_SIGNS[f]}</button>`).join("") +
     `</div>` + tickerAlerts(view) + `</div>`;
 }
