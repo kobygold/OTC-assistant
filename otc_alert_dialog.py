@@ -5,7 +5,7 @@ tab's Alerts, per ticker; the chart's Alerts tab under it). The alerts themselve
 in the shared data (otc_alerts.py); the main server checks them.
 """
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QColor, QFont
 from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFormLayout,
                              QHBoxLayout, QHeaderView, QLabel, QMenu, QPushButton, QStackedWidget, QTableWidget,
@@ -241,10 +241,11 @@ def fired_text(a):
 class AlertsTree(QTreeWidget):
     """The alerts. grouped: a line per ticker (its counts) with its alerts under it, sorted by type; else (the chart's
     one ticker) only the alerts. Double-click: an alert edited, a ticker's chart opened; right-click: Edit / Turn on
-    again / Delete / Open chart. edit(id), rearm(id), delete(id), open_chart(ticker) are the app's. fit: as tall as
+    again / Delete / Open chart; each alert's Clear button deletes it (asked first). edit(id), rearm(id), delete(id), open_chart(ticker) are the app's. fit: as tall as
     all its rows (no scroll bar of its own: the Monitor tab's page scrolls)."""
 
-    COLUMNS = ["Alert", "Condition", "State", "Made", "Fired", "Note"]
+    COLUMNS = ["Alert", "Condition", "State", "Made", "Fired", "Note", ""]
+    CLEAR_COL = 6           # each alert's Clear button (deleted, after a question)
 
     def __init__(self, edit, rearm, delete, open_chart, grouped=True, fit=False):
         super().__init__()
@@ -254,6 +255,7 @@ class AlertsTree(QTreeWidget):
         self.setColumnCount(len(self.COLUMNS))
         self.setHeaderLabels(["Ticker / Alert" if grouped else "Alert"] + self.COLUMNS[1:])
         self.setRootIsDecorated(grouped)
+        self.header().setStretchLastSection(False)      # (the Clear column only as wide as its button)
         self.setUniformRowHeights(True)
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -302,8 +304,10 @@ class AlertsTree(QTreeWidget):
             for a in sorted(alerts, key=alert_sort_key):
                 self.addTopLevelItem(self.alert_item(a))
         self.blockSignals(False)
+        self.add_clear_buttons()
         for c in range(self.columnCount()):
             self.resizeColumnToContents(c)
+        self.setColumnWidth(self.CLEAR_COL, QPushButton("Clear").sizeHint().width() + 6)
         if picked:
             it = self.find(picked)
             if it is not None:
@@ -323,6 +327,24 @@ class AlertsTree(QTreeWidget):
                 it.setForeground(c, QColor(FIRED_COLOR))
         it.setToolTip(1, f"{a.get('ticker', '')} {A.describe(a)}\nDouble-click: edit it")
         return it
+
+    def add_clear_buttons(self):
+        """Each alert's line: a small Clear button (its own column)."""
+        row_h = self.fontMetrics().height() + 4
+        for i in range(self.topLevelItemCount()):
+            top = self.topLevelItem(i)
+            for it in [top] + [top.child(j) for j in range(top.childCount())]:
+                d = it.data(0, Qt.ItemDataRole.UserRole)
+                if not d or d[0] != "alert":
+                    continue
+                b = QPushButton("Clear")
+                b.setToolTip("Clear this alert (delete it)")
+                b.setFixedHeight(row_h)
+                b.setStyleSheet("QPushButton { padding: 0px 8px; }")
+                b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+                # (later: the list is rebuilt, this button with it)
+                b.clicked.connect(lambda _c=False, alert_id=d[1]: QTimer.singleShot(0, lambda: self.delete_cb(alert_id)))
+                self.setItemWidget(it, self.CLEAR_COL, b)
 
     def picked(self):
         """The selected line's (kind, id): kept while the list is rebuilt."""
