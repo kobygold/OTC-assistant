@@ -421,7 +421,7 @@ class AlertsTree(QTreeWidget):
 
 
 def fired_button(clicked):
-    """Clear all fired (under an alerts list): the fired alerts deleted (asked first)."""
+    """Clear all fired (over an alerts list): the fired alerts deleted (asked first)."""
     b = QPushButton("Clear all fired")
     b.setToolTip("Delete the alerts that fired (asked first); the active ones stay")
     b.clicked.connect(clicked)
@@ -451,15 +451,12 @@ class TickerAlerts(QWidget):
         self.clear_all_btn.clicked.connect(lambda: self.ticker and clear_all and clear_all(self.ticker))
         self.clear_all_btn.setVisible(clear_all is not None)
         top.addWidget(self.clear_all_btn)
+        self.clear_fired_btn = fired_button(lambda: self.ticker and clear_fired and clear_fired(self.ticker))
+        self.clear_fired_btn.setVisible(clear_fired is not None)
+        top.addWidget(self.clear_fired_btn)
         lay.addLayout(top)
         self.tree = AlertsTree(edit, rearm, delete, open_chart, grouped=False)
         lay.addWidget(self.tree, 1)
-        self.clear_fired_btn = fired_button(lambda: self.ticker and clear_fired and clear_fired(self.ticker))
-        self.clear_fired_btn.setVisible(clear_fired is not None)
-        under = QHBoxLayout()
-        under.addWidget(self.clear_fired_btn)
-        under.addStretch()
-        lay.addLayout(under)
 
     def show_alerts(self, ticker, alerts):
         """The ticker's alerts (of the chosen account's); returns how many are active."""

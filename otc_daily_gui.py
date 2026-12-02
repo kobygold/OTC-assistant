@@ -70,7 +70,7 @@ from otc_update import Updater
 from otc_server_link import ServerLink, SharedData, set_link
 
 APP_NAME = "OTC Assistant"
-APP_VERSION = "2.7.315"
+APP_VERSION = "2.7.316"
 
 APP_DIR = Path(__file__).resolve().parent
 ORDER_LOG = APP_DIR / "order_log.txt"   # the Monitor tab's Order Log, kept between runs (this computer's)
@@ -3559,8 +3559,7 @@ class MainWindow(QMainWindow):
         alay = QVBoxLayout(alerts_box)
         self.alerts_tree = AlertsTree(self.edit_alert, self.reenable_alert, self.clear_alert, self.open_chart_of,
                                       grouped=True, fit=True, clear_all=self.clear_ticker_alerts)
-        alay.addWidget(self.alerts_tree)
-        # (the tickers shown: with the filter)
+        # over the list: Clear all fired (the tickers shown: with the filter)
         self.alerts_fired_btn = fired_button(lambda: self.clear_fired_alerts(
             lambda a: self.monitor_filter.text().strip().upper() in str(a.get("ticker", "")).upper()))
         fired_row = QWidget()       # (a widget: folded with the section)
@@ -3569,6 +3568,7 @@ class MainWindow(QMainWindow):
         frow.addWidget(self.alerts_fired_btn)
         frow.addStretch()
         alay.addWidget(fired_row)
+        alay.addWidget(self.alerts_tree)
         alerts_note = QLabel("The chosen account's alerts, on all your computers. Double-click a ticker for its chart, "
                              "an alert to edit it; right-click for more.")
         alerts_note.setStyleSheet("color: #8a8a8a;")
