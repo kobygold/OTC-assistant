@@ -241,15 +241,17 @@ def fired_text(a):
 class AlertsTree(QTreeWidget):
     """The alerts. grouped: a line per ticker (its counts) with its alerts under it, sorted by type; else (the chart's
     one ticker) only the alerts. Double-click: an alert edited, a ticker's chart opened; right-click: Edit / Turn on
-    again / Delete / Open chart; each alert's Clear button deletes it (asked first). edit(id), rearm(id), delete(id), open_chart(ticker) are the app's. fit: as tall as
+    again / Delete / Open chart; each alert's Clear button deletes it (no question), a ticker's Clear all its alerts
+    (asked first). edit(id), rearm(id), delete(id), open_chart(ticker), clear_all(ticker) are the app's. fit: as tall as
     all its rows (no scroll bar of its own: the Monitor tab's page scrolls)."""
 
     COLUMNS = ["Alert", "Condition", "State", "Made", "Fired", "Note", ""]
-    CLEAR_COL = 6           # each alert's Clear button (deleted, after a question)
+    CLEAR_COL = 6           # each alert's Clear button; a ticker's Clear all
 
-    def __init__(self, edit, rearm, delete, open_chart, grouped=True, fit=False):
+    def __init__(self, edit, rearm, delete, open_chart, grouped=True, fit=False, clear_all=None):
         super().__init__()
         self.edit_cb, self.rearm_cb, self.delete_cb, self.open_cb = edit, rearm, delete, open_chart
+        self.clear_all_cb = clear_all
         self.grouped, self.fit = grouped, fit
         self.folded = set()             # the tickers closed (kept while the list is rebuilt)
         self.setColumnCount(len(self.COLUMNS))
@@ -307,7 +309,8 @@ class AlertsTree(QTreeWidget):
         self.add_clear_buttons()
         for c in range(self.columnCount()):
             self.resizeColumnToContents(c)
-        self.setColumnWidth(self.CLEAR_COL, QPushButton("Clear").sizeHint().width() + 6)
+        self.setColumnWidth(self.CLEAR_COL, QPushButton("Clear all" if self.grouped and self.clear_all_cb
+                                                        else "Clear").sizeHint().width() + 6)
         if picked:
             it = self.find(picked)
             if it is not None:
@@ -329,21 +332,24 @@ class AlertsTree(QTreeWidget):
         return it
 
     def add_clear_buttons(self):
-        """Each alert's line: a small Clear button (its own column)."""
+        """Each alert's line: a small Clear button (its own column); a ticker's line: Clear all (its alerts)."""
         row_h = self.fontMetrics().height() + 4
         for i in range(self.topLevelItemCount()):
             top = self.topLevelItem(i)
             for it in [top] + [top.child(j) for j in range(top.childCount())]:
                 d = it.data(0, Qt.ItemDataRole.UserRole)
-                if not d or d[0] != "alert":
+                if not d or (d[0] == "ticker" and self.clear_all_cb is None):
                     continue
-                b = QPushButton("Clear")
-                b.setToolTip("Clear this alert (delete it)")
+                alert = d[0] == "alert"
+                b = QPushButton("Clear" if alert else "Clear all")
+                b.setToolTip("Clear this alert (delete it)" if alert else f"Clear all of {d[1]}'s alerts (asked first)")
                 b.setFixedHeight(row_h)
-                b.setStyleSheet("QPushButton { padding: 0px 8px; }")
+                b.setStyleSheet("QPushButton { padding: 0px 8px; }" if alert
+                                else "QPushButton { padding: 0px 8px; color: #ff7070; }")
                 b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
                 # (later: the list is rebuilt, this button with it)
-                b.clicked.connect(lambda _c=False, alert_id=d[1]: QTimer.singleShot(0, lambda: self.delete_cb(alert_id)))
+                fn = self.delete_cb if alert else self.clear_all_cb
+                b.clicked.connect(lambda _c=False, key=d[1], f=fn: QTimer.singleShot(0, lambda: f(key)))
                 self.setItemWidget(it, self.CLEAR_COL, b)
 
     def picked(self):
@@ -377,12 +383,14 @@ class AlertsTree(QTreeWidget):
             menu.addAction("Edit...", lambda: self.edit_cb(d[1]))
             if d[3]:
                 menu.addAction("Turn on again", lambda: self.rearm_cb(d[1]))
-            menu.addAction("Delete...", lambda: self.delete_cb(d[1]))
+            menu.addAction("Delete", lambda: self.delete_cb(d[1]))
             if self.grouped:
                 menu.addSeparator()
                 menu.addAction(f"Open {d[2]}'s chart", lambda: self.open_cb(d[2]))
         else:
             menu.addAction(f"Open {d[1]}'s chart", lambda: self.open_cb(d[1]))
+            if self.clear_all_cb is not None:
+                menu.addAction(f"Clear all of {d[1]}'s alerts...", lambda: self.clear_all_cb(d[1]))
         menu.exec(self.viewport().mapToGlobal(pos))
 
     def fit_height(self):
@@ -405,7 +413,7 @@ class TickerAlerts(QWidget):
     """The chart's Alerts tab (under the chart, beside Level II and News): the chart's ticker's alerts, sorted by
     type, and Add alert... add(ticker) and the tree's callbacks are the app's."""
 
-    def __init__(self, add, edit, rearm, delete, open_chart):
+    def __init__(self, add, edit, rearm, delete, open_chart, clear_all=None):
         super().__init__()
         self.ticker = ""
         lay = QVBoxLayout(self)
@@ -418,6 +426,12 @@ class TickerAlerts(QWidget):
         self.add_btn.setToolTip("A price or volume alert on the chart's ticker (also on the chart's right-click menu)")
         self.add_btn.clicked.connect(lambda: self.ticker and add(self.ticker))
         top.addWidget(self.add_btn)
+        self.clear_all_btn = QPushButton("Clear all")
+        self.clear_all_btn.setToolTip("Clear all of the ticker's alerts (asked first)")
+        self.clear_all_btn.setStyleSheet("QPushButton { color: #ff7070; }")
+        self.clear_all_btn.clicked.connect(lambda: self.ticker and clear_all and clear_all(self.ticker))
+        self.clear_all_btn.setVisible(clear_all is not None)
+        top.addWidget(self.clear_all_btn)
         lay.addLayout(top)
         self.tree = AlertsTree(edit, rearm, delete, open_chart, grouped=False)
         lay.addWidget(self.tree, 1)
@@ -433,5 +447,6 @@ class TickerAlerts(QWidget):
             self.title.setText(f"<b style='color:{TICKER_COLOR}'>{self.ticker}</b>: " + (
                 f"{on} active" + (f", {len(mine) - on} fired" if len(mine) > on else "") if mine else "no alerts"))
         self.add_btn.setEnabled(bool(self.ticker))
+        self.clear_all_btn.setEnabled(bool(mine))
         self.tree.show_alerts(mine)
         return on

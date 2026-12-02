@@ -51,7 +51,7 @@ from PyQt6.QtWidgets import (
 
 import otc_alerts
 import otc_atm as atm
-from otc_alert_dialog import AlertDialog, AlertsDialog, AlertsTree, TickerAlerts
+from otc_alert_dialog import AlertDialog, AlertsDialog, AlertsTree, TickerAlerts, alert_sort_key
 from otc_atm_trades import ORDER_SHOW, AtmTable, PositionsTable, SchwabOrdersTable
 import otc_checklist as checklist
 from otc_trade import STEP_NAMES, current_exit, steps_score, trade_steps
@@ -69,7 +69,7 @@ from otc_update import Updater
 from otc_server_link import ServerLink, SharedData, set_link
 
 APP_NAME = "OTC Assistant"
-APP_VERSION = "2.7.313"
+APP_VERSION = "2.7.314"
 
 APP_DIR = Path(__file__).resolve().parent
 ORDER_LOG = APP_DIR / "order_log.txt"   # the Monitor tab's Order Log, kept between runs (this computer's)
@@ -1510,7 +1510,7 @@ class MainWindow(QMainWindow):
         self.bottom_tabs.setTabToolTip(2, "The chart's ticker's alerts (the chosen account's), by type")
         self.ticker_alerts = TickerAlerts(lambda t: self.add_alert_for(t, "price", self.alert_quote(t).get("last")
                                                                        or 0.0), self.edit_alert, self.rearm_alert,
-                                          self.delete_alert, self.open_chart_of)
+                                          self.clear_alert, self.open_chart_of, self.clear_ticker_alerts)
         self.bottom_tabs.setDrawBase(False)
         self.bottom_tabs.setStyleSheet("QTabBar::tab { padding: 8px 2px; min-height: 60px; } "
                                        "QTabBar::tab:selected { background: #2a3440; color: #ffffff; font-weight: bold; }")
@@ -3555,8 +3555,8 @@ class MainWindow(QMainWindow):
         # the alerts of the chosen account: a line per ticker, its alerts under it (by type)
         alerts_box = self.alerts_box = QGroupBox("Alerts")
         alay = QVBoxLayout(alerts_box)
-        self.alerts_tree = AlertsTree(self.edit_alert, self.rearm_alert, self.delete_alert, self.open_chart_of,
-                                      grouped=True, fit=True)
+        self.alerts_tree = AlertsTree(self.edit_alert, self.rearm_alert, self.clear_alert, self.open_chart_of,
+                                      grouped=True, fit=True, clear_all=self.clear_ticker_alerts)
         alay.addWidget(self.alerts_tree)
         alerts_note = QLabel("The chosen account's alerts, on all your computers. Double-click a ticker for its chart, "
                              "an alert to edit it; right-click for more.")
@@ -5498,6 +5498,25 @@ class MainWindow(QMainWindow):
             return
         self.shared.put(f"{otc_alerts.PREFIX}{self.shared_account()}/{alert_id}", None)
         self.alerts_refresh()
+
+    def clear_alert(self, alert_id):
+        """An alert's Clear (the Monitor tab's Alerts, the chart's Alerts tab): deleted, no question."""
+        self.delete_alert(alert_id, ask=False)
+
+    def clear_ticker_alerts(self, ticker):
+        """A ticker's Clear all: all its alerts (the chosen account's) deleted, asked first."""
+        mine = [a for a in self.alerts() if a.get("ticker") == ticker and a.get("id")]
+        if not mine:
+            return
+        n = len(mine)
+        if QMessageBox.question(self, "Clear all alerts", f"Clear all {n} alert{'s' if n != 1 else ''} of {ticker}?\n\n"
+                                + "\n".join(otc_alerts.describe(a) for a in sorted(mine, key=alert_sort_key))
+                                ) != QMessageBox.StandardButton.Yes:
+            return
+        for a in mine:
+            self.shared.put(f"{otc_alerts.PREFIX}{self.shared_account()}/{a['id']}", None)
+        self.alerts_refresh()
+        self.notify(f"{ticker}: {n} alert{'s' if n != 1 else ''} cleared", 6000)
 
     def rearm_alert(self, alert_id):
         a = self.alert(alert_id)
