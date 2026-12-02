@@ -42,7 +42,7 @@ SCAN_FILTERS = (("lookback", "af_lookback", "Look back (days)"), ("gap", "af_gap
                 ("dollar", "af_dollar", "Min $ volume"), ("days", "af_days", "Min days in range"),
                 ("checks", "af_checks", "Min checks (0: all)"))
 NEWS_S = 30                 # a card's news (the desktop's News panel's) read again this often
-NEWS_ROWS = 200             # its newest ones sent (6 months)
+NEWS_ROWS = 400             # its newest ones sent (a year)
 SCAN_ROWS = 300            # the ATM scanner's rows sent to the phone (its best ones, as the table shows them)
 CHART_W, CHART_H, CHART_DPR = 390, 500, 2       # the phone's chart: its size in points, drawn at twice the pixels
 CLOSE_ASK_S = 20            # a ticker's last close asked of the server again (no answer yet) after this long
@@ -649,7 +649,7 @@ class MiniViews(QObject):
 
     def news(self, ticker):
         """The Ticker tab's News: the desktop's News panel's list (its right side left out), 6 months of it, newest
-        first: rows {"t" (yyyy-mm-dd HH:MM), "k" (kind), "x" (text), "w" (a warning), "a" (days ago), "f" (its kinds),
+        first (a year): rows {"t" (yyyy-mm-dd HH:MM), "k" (kind), "x" (text), "w" (a warning), "a" (days ago), "f" (its kinds),
         "alt" (a filter's index -> [kind, text]: the line shown with it, when not the same)}, and "sum" (days -> the
         months in a line). Read again every NEWS_S."""
         import time as _time
@@ -661,7 +661,7 @@ class MiniViews(QObject):
             return got[1]
         w = self.win
         rows = []
-        for d in (w.news_of(ticker, 180) or [])[:NEWS_ROWS]:
+        for d in (w.news_of(ticker, 365) or [])[:NEWS_ROWS]:
             kind, text = line_of(d)
             try:
                 age = (datetime.now() - datetime.fromisoformat(str(d.get("time"))[:19])).days

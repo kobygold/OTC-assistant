@@ -29,7 +29,7 @@ KINDS = {"dilution": "dilution", "shares": "shares down", "filing": "filing", "t
          "tier_up": "tier up", "grace": "grace period", "headline": "headline"}
 FILTERS = [("All", None), ("⚠️ Warnings", "warn"), ("Dilution", {"dilution"}), ("Filings", {"filing"}),
            ("Tier", {"tier_down", "tier_up", "grace"}), ("Headlines", {"headline"})]
-RANGES = [("1M", 30), ("3M", 90), ("6M", 180)]
+RANGES = [("1M", 30), ("3M", 90), ("6M", 180), ("1Y", 365)]
 NEWS_CHANNEL_URL = "https://web.telegram.org/a/#-1002497575051"     # the news channel (OTC Millionaire) in Telegram Web
 
 
@@ -415,7 +415,7 @@ class NewsPanel(QWidget):
         self.items = self.news_of(self.ticker, self.days) if self.ticker else []
         months = self.history(self.ticker, self.days) if self.ticker else None
         self.summary.setText(f"{self.ticker}: {months}" if months else
-                             f"{self.ticker}: no news in {self.days // 30} month{'s' if self.days > 30 else ''}"
+                             f"{self.ticker}: no news in {round(self.days / 30)} month{'s' if self.days > 30 else ''}"
                              if self.ticker else "Open a ticker on the chart")
         recent = [d for d in self.items
                   if str(d.get("time", ""))[:19] >= (datetime.now() - timedelta(days=7)).isoformat()[:19]]

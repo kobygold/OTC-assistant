@@ -13,6 +13,7 @@ import otc_news
 
 GOLD = "#e3b23c"
 DIM = "#8a8a8a"
+BACKFILL_MONTHS = 12        # Settings' Read back: the news' history kept (news.db), every computer
 
 
 def wait_for(future, done, ms=150):
@@ -303,10 +304,11 @@ class NewsSettings(QWidget):
         self.test_btn.clicked.connect(self.test)
         self.logout_btn = QPushButton("Log out")
         self.logout_btn.clicked.connect(self.log_out)
-        self.backfill_btn = QPushButton("Read back 6 months")
-        self.backfill_btn.setToolTip("The main server reads the channel back 6 months (once; a few minutes, slowly, "
+        self.backfill_btn = QPushButton(f"Read back {BACKFILL_MONTHS} months")
+        self.backfill_btn.setToolTip(f"The main server reads the channel back {BACKFILL_MONTHS} months (once; a few minutes, slowly, "
                                      "as Telegram allows): the dilutions, filings, tier changes and big headlines of "
-                                     "every stock, for the charts' News and the phone. Goes on if stopped.")
+                                     "every stock, for the charts' News and the phone. Goes on if stopped; "
+                                     "every computer then copies them from the main server.")
         self.backfill_btn.clicked.connect(self.backfill)
         for b in (self.login_btn, self.test_btn, self.logout_btn, self.backfill_btn):
             row.addWidget(b)
@@ -405,8 +407,8 @@ class NewsSettings(QWidget):
 
     # ---- reading back months (the main server does it) ----
     def backfill(self):
-        if self.send is not None and self.send({"type": "news_backfill", "months": 6}) is not False:
-            self.backfill_note.setText("Asked the main server to read back 6 months...")
+        if self.send is not None and self.send({"type": "news_backfill", "months": BACKFILL_MONTHS}) is not False:
+            self.backfill_note.setText(f"Asked the main server to read back {BACKFILL_MONTHS} months...")
 
     def show_backfill(self, p):
         """The read-back's progress (the shared data's telegram/news_backfill)."""
@@ -427,8 +429,9 @@ class NewsSettings(QWidget):
             text = (f"Reading back stopped at {at or 'the start'} ({p.get('read', 0):,} posts)"
                     + (f": {p['error']}" if p.get("error") else "") + ". Click again to go on.")
         self.backfill_note.setText(text)
+        done = p.get("done") and int(p.get("months") or 0) >= BACKFILL_MONTHS
         self.backfill_btn.setText("Reading back..." if p.get("running") else
-                                  "Read back 6 months again" if p.get("done") else "Read back 6 months")
+                                  f"Read back {BACKFILL_MONTHS} months" + (" again" if done else ""))
         self.show_state()
 
     # ---- the login on all the computers (the main server reads with it) ----

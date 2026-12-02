@@ -322,7 +322,7 @@ function renderTickerNews(view) {
   const [, fv] = n.filters[st.f] || n.filters[0];
   const rows = n.rows.filter(r => r.a < st.d && (fv == null || (fv === "warn" ? r.w : r.f.some(k => fv.includes(k)))));
   const sum = n.sum[String(st.d)];
-  const months = st.d / 30;
+  const months = Math.round(st.d / 30);
   let out = `<div class="box"><div class="boxHead"><b>News</b>` +
     `<button class="nwWeb" data-nweb="${esc(view.ticker)}">OTC Markets ↗</button></div>` +
     `<div class="nwSum">${esc(sum || `No news in ${months} month${months > 1 ? "s" : ""}`)}</div>` +

@@ -406,7 +406,7 @@ class NewsReader:
         time: the posts that matter into the history (no notices). Goes on where it stopped if broken."""
         import otc_news_parse as parse
         from datetime import datetime, timedelta, timezone
-        cut = datetime.now(timezone.utc) - timedelta(days=30 * months)
+        cut = datetime.now(timezone.utc) - timedelta(days=round(months * 365 / 12))    # (12: a full year)
         state = dict(self.item(BACKFILL_KEY) or {})
         start = state.get("oldest_id") if state.get("months") == months and not state.get("done") else None
         if start is None:
