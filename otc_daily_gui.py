@@ -70,7 +70,7 @@ from otc_update import Updater
 from otc_server_link import ServerLink, SharedData, set_link
 
 APP_NAME = "OTC Assistant"
-APP_VERSION = "2.7.316"
+APP_VERSION = "2.7.317"
 
 APP_DIR = Path(__file__).resolve().parent
 ORDER_LOG = APP_DIR / "order_log.txt"   # the Monitor tab's Order Log, kept between runs (this computer's)
@@ -1068,11 +1068,14 @@ class MainWindow(QMainWindow):
         self.restart_btn.setToolTip(f"{self.restart_btn.toolTip()} ({mod}R)")
         self.tabs.setCornerWidget(right, Qt.Corner.TopRightCorner)
         self.tabs.currentChanged.connect(self.on_tab_changed)
-        # Ctrl+1, Ctrl+2, ... jump to the visible tabs in order (the hidden Screener tab is skipped)
+        # Ctrl+1, Ctrl+2, ... (and F1, F2, ...: up to F12) jump to the visible tabs in order (the hidden Screener tab
+        # is skipped)
         visible = [i for i in range(self.tabs.count()) if self.tabs.isTabVisible(i)]
-        for n, i in enumerate(visible[:9], 1):
-            QShortcut(QKeySequence(f"Ctrl+{n}"), self, lambda i=i: self.tabs.setCurrentIndex(i))
-            self.tabs.setTabToolTip(i, f"Ctrl+{n}")
+        for n, i in enumerate(visible[:12], 1):
+            QShortcut(QKeySequence(f"F{n}"), self, lambda i=i: self.tabs.setCurrentIndex(i))
+            if n <= 9:
+                QShortcut(QKeySequence(f"Ctrl+{n}"), self, lambda i=i: self.tabs.setCurrentIndex(i))
+            self.tabs.setTabToolTip(i, f"Ctrl+{n} or F{n}" if n <= 9 else f"F{n}")
         # Ctrl+Tab: back to the tab shown before (again: back here), as Alt+Tab does between windows
         self.tab_now, self.tab_before = self.tabs.currentIndex(), None
         self.tab_back = QShortcut(QKeySequence("Ctrl+Tab"), self, self.previous_tab)
