@@ -71,7 +71,7 @@ from otc_update import Updater
 from otc_server_link import ServerLink, SharedData, set_link
 
 APP_NAME = "OTC Assistant"
-APP_VERSION = "2.7.322"
+APP_VERSION = "2.7.323"
 
 APP_DIR = Path(__file__).resolve().parent
 ORDER_LOG = APP_DIR / "order_log.txt"   # the Monitor tab's Order Log, kept between runs (this computer's)
@@ -3978,7 +3978,7 @@ class MainWindow(QMainWindow):
                 line = self.log_order_line(f"⚠️ {text}")
                 self.add_order_news(line)
                 self.order_news_ticker = ""
-                self.show_orders_btn({"kind": "alert", "text": f"⚠️ {text}"})
+                self.show_orders_btn({"kind": "alert", "text": "⚠️ News reader down"})
             self.notify(f"⚠️ {text}", 30000)
         elif not text and was:
             self.notify("✅ The news reader is back: reading the channel again.", 10000)
