@@ -248,7 +248,6 @@ PHONE_KEY = "telegram/news_phone"   # {"on"}: the news of the accounts' stocks t
 STATUS_KEY = "telegram/news_status"  # the reader's health, for every app and phone: {"ok", "error", "since" (down: since
                                     # when; ok: back since), "checked" (its last good read), "at" (this change)}
 DOWN_AFTER_S = 600                  # an error lasting this long: the reader is down (a short network drop isn't)
-SILENT_S = 2 * 3600                 # no new post this long in the market's hours: down too (stopped with no error)
 CHECKED_EVERY_S = 600               # "checked" written at most this often while it's fine
 
 
@@ -291,8 +290,6 @@ class NewsReader:
         self.wake = asyncio.Event()     # set: read now (an app opened its News tab)
         self.fail_since = None          # its errors since (time.time()), and the latest one
         self.fail_error = ""
-        self.last_post = None           # the newest post's time (a timestamp), for the silence check
-        self.watch_from = None          # in the market's hours since (this reader's): no post SILENT_S from it: down
 
     def start(self):
         self.tasks = [asyncio.create_task(self.run())]
@@ -346,7 +343,7 @@ class NewsReader:
                             self.server.news_add(it["data"])
                 await self.poll()
                 self.fail_since = None
-                self.check_health()
+                self.set_ok()           # (a round read: the channel reached; no new post is the channel's quiet)
                 self.prune()
                 try:                    # until the next round, or an app's "read now"
                     await asyncio.wait_for(self.wake.wait(), timeout=self.interval())
@@ -377,33 +374,6 @@ class NewsReader:
         self.fail_error = error
         if time.time() - self.fail_since >= DOWN_AFTER_S:
             self.set_down(error, self.fail_since)
-
-    def newest_post(self):
-        """The newest post kept (a timestamp), else None."""
-        from datetime import datetime
-        try:
-            row = self.server.news_db().execute("SELECT MAX(time) FROM posts").fetchone()
-            return datetime.fromisoformat(row[0]).timestamp() if row and row[0] else None
-        except Exception:
-            return None
-
-    def check_health(self):
-        """A round went well: fine, unless no new post came for SILENT_S in the market's hours (counted from the
-        newest post, or from when the market's hours began for this reader)."""
-        import time
-        from otc_recorder import in_session
-        now = time.time()
-        if not in_session():
-            self.watch_from = None
-        elif self.watch_from is None:
-            self.watch_from = now
-        post = self.newest_post()
-        if self.watch_from is not None and now - max(post or 0, self.watch_from) >= SILENT_S:
-            hours = (now - max(post or 0, self.watch_from)) / 3600
-            self.set_down(f"no new post in the channel for {hours:.0f} hours in the market's hours (it reads with "
-                          "no error: is the channel still posting?)", max(post or 0, self.watch_from))
-        else:
-            self.set_ok()
 
     def set_down(self, error, since=None):
         """The reader down: in the shared data; the first time (it was fine): the log and the phones."""
