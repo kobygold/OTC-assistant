@@ -935,7 +935,8 @@ class Level2Panel(QWidget):
         table.setRowCount(len(rows))
         net_at = self.net_row(rows) if side == "BID" else None
         seen = self.buyers.get(side, {})
-        both = net_at is not None and rows[net_at][0] in seen and BUYER in self.mm_icons
+        both = (net_at is not None and rows[net_at][0] in seen
+                and rows[net_at][2] == UNSOLICITED_SIZE and BUYER in self.mm_icons)
         # the sign column: twice as wide only while a row has both signs (the pillow and the magenta)
         width = 2 * SIGN_W - 2 if both else SIGN_W
         if table.horizontalHeader().sectionSize(0) != width:
@@ -963,7 +964,7 @@ class Level2Panel(QWidget):
                     sign.setIcon(self.mm_icons[risk])
                     sign.setToolTip(MM_TIPS[risk] if risk < 3 else
                                     f"{MM_TIPS[risk]}\n\n{reload_text(self.reloaders[mm])}")
-            if not mine and not sign.toolTip() and mm in seen and BUYER in self.mm_icons:
+            if not mine and not sign.toolTip() and mm in seen and size == UNSOLICITED_SIZE and BUYER in self.mm_icons:
                 sign.setIcon(self.mm_icons[BUYER])          # (magenta: CSTI / GTSM keeping its 10,000)
                 sign.setToolTip(unsolicited_tip(seen[mm], side))
             if r == net_at:         # the checklist's safety net: a pillow, beside the magenta sign when both

@@ -578,7 +578,8 @@ class MiniViews(QObject):
     def card(self, account, ticker):
         from otc_chart import GOLD, HELD, HELD_LEVELS, LEVEL_COLORS
         from otc_daily_gui import RISK_COLORS, ticker_risk
-        from otc_level2 import BUYER, MINE, MM_TIPS, NET_COLORS, Level2Panel, mm_risk, net_tip, unsolicited_tip
+        from otc_level2 import (BUYER, MINE, MM_TIPS, NET_COLORS, UNSOLICITED_SIZE, Level2Panel, mm_risk, net_tip,
+                                unsolicited_tip)
         w = self.win
         panel = self.panel_for(ticker)
         q, bids, asks, note = self.market(ticker)
@@ -614,7 +615,7 @@ class MiniViews(QObject):
                     if risk:
                         row["sign"] = {"level": risk, "color": RISK_COLORS[risk][0],
                                        "ring": RISK_COLORS[1][0] if risk in (3, 4) else "", "tip": MM_TIPS[risk]}
-                    elif mm in seen:        # (CSTI / GTSM keeping its 10,000: "Probably Unsolicited Stock", magenta)
+                    elif mm in seen and size == UNSOLICITED_SIZE:    # (CSTI / GTSM keeping its 10,000 now: "Probably Unsolicited Stock", magenta)
                         row["sign"] = {"level": BUYER, "color": RISK_COLORS[BUYER][0], "ring": "",
                                        "tip": unsolicited_tip(seen[mm], side)}
                     if r == net_at:
