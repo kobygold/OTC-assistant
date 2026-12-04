@@ -3787,11 +3787,10 @@ class AtmTrades(QObject):
         p = plan((m.get("bid") or [None])[0], (m.get("ask") or [None])[0],
                  [(mm, price, size, 0) for mm, price, size in m.get("bids", [])],
                  None, e["entry"], number("exit"), number("stop"), fee, shares)
-        # The exit: only one typed here (or the sell order's price) is written. The typed prices are
-        # this computer's own (settings.json): another computer without them would put its automatic
-        # exit from the market now (Ask - 1 tick) over the plan, and the Telegram "Sell as planned"
-        # and the other apps' Sell at would follow it. Not typed: the trade's own exit stays.
-        exit_live = p["exit"] if number("exit") is not None else None
+        # The exit: one pinned here (the pins are shared: every computer has them), else until the sell is
+        # sent the automatic one from the market now (Ask - 1 tick; the main server's only, so the
+        # computers don't write theirs over each other), then the sell order's price (fixed).
+        exit_live = p["exit"] if number("exit") is not None or self.decides() else None
         if e.get("state") == "sell_open" and e.get("sell_price"):
             exit_live = e["sell_price"]         # the sell order's price
         changed = False
@@ -5080,7 +5079,7 @@ class ChecklistPanel(QWidget):
                      else f"The default {usd_plain(default)} (the Settings tab), or pin your own for all tickers"),
             "shares": (INFO, f"{p['shares']:,}" if p["shares"] else NA,
                        "From the ATM trade (Monitor tab)" if order else f"round({usd:g} / entry)"),
-            "exit": (INFO, price(current_exit(order)), "The ATM trade's exit now (as the Monitor tab's New Price; "
+            "exit": (INFO, price(current_exit(order)), "The ATM trade's exit now: the Ask - 0.0001 (trips: the Ask) until the sell is sent, then the sell order's price (as the Monitor tab's New Price; "
                      "Sell ATM sells at it). " + typed) if order and order.get("state") in ("buy_open", "bought") else
                     (INFO, price(auto["exit"]), "Trips: the Ask. Dubs and up: the Ask - 0.0001. " + typed),
             "order": (INFO, "GTC", ""),
