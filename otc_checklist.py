@@ -5149,11 +5149,23 @@ class ChecklistPanel(QWidget):
             own["exit"] = self.sell_draft_price(order) or order["sell_price"]     # the open sell (or its new exit typed)
         elif order and order.get("state") in ("buy_open", "bought") and not own.get("exit"):
             own["exit"] = current_exit(order)   # not pinned: the trade's exit (as the Monitor tab's New Price)
+        if order and order.get("state") == "buy_open" and order.get("filled_prev") and shares:
+            # after Update Buy / Buy More: the average entry - those bought before at their cost, the rest at the
+            # new order's price (as the trade's entry becomes once the buy is done)
+            prev = int(order["filled_prev"])
+            own["entry"] = round(((order.get("cost_prev") or 0.0) + max(shares - prev, 0) * order["entry"])
+                                 / max(shares, prev), 6)
         new = self.drafting() if ticker == self.ticker else None
         if new is not None:
             price, n, _, changed = self.draft_values(new)
             if changed:                     # the new values typed beside the buy's: what they would give
-                own["entry"], shares = price, n
+                # (the average: those bought so far at their cost, the rest at the new price)
+                o = self.atm.live_order(new)
+                prev = int(new.get("filled_prev") or 0)
+                bought = max(int(new.get("filled") or 0), prev + int((o or {}).get("filled") or 0))
+                cost = (new.get("cost_prev") or 0.0) + max(bought - prev, 0) * new["entry"]
+                own["entry"] = round((cost + max(n - bought, 0) * price) / max(n, bought), 6) if bought else price
+                shares = n
         pinned_shares = int(own["shares"]) if not order and own.get("shares") else None
         if pinned_shares:               # the amount pinned for this ticker: the $ follows it
             shares = pinned_shares
@@ -5259,7 +5271,9 @@ class ChecklistPanel(QWidget):
             price, shares, _size, _ = self.draft_values(e)
             return self.ticker, price, p["exit"], int(shares)
         if p.get("entry") and p.get("exit") and p.get("shares"):
-            return self.ticker, p["entry"], p["exit"], int(p["shares"])
+            o = self.order()        # (an open buy: its order's price, not the average entry the plan uses)
+            entry = o["entry"] if o and o.get("state") == "buy_open" and o.get("entry") else p["entry"]
+            return self.ticker, entry, p["exit"], int(p["shares"])
         e = self.order()
         if e and e.get("entry") and (current_exit(e) or e.get("exit")):
             return self.ticker, e["entry"], current_exit(e) or e.get("exit"), int(e.get("shares") or 0)
