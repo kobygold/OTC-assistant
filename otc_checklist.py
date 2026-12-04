@@ -4338,6 +4338,54 @@ class ChecklistPanel(QWidget):
         changed = shares >= 1 and (shares != e["shares"] or abs(price - e["entry"]) > 1e-9)
         return price, shares, size, changed
 
+    def buy_change(self, e, draft):
+        """A new buy price typed for the open buy: (the rest's amount, the order's price, the new one, the new
+        order's fee - Schwab charges a changed order again when the order already filled today -, the net it
+        makes: amount x (order's - new) - fee), else None."""
+        if not draft or not draft[3] or abs(draft[0] - e["entry"]) < 1e-9:
+            return None
+        price, n = draft[0], draft[1]
+        o = self.atm.live_order(e)
+        prev = int(e.get("filled_prev") or 0)
+        bought = max(int(e.get("filled") or 0), prev + int((o or {}).get("filled") or 0))
+        rest = max(n - bought, 0)
+        today = market_day(datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S"))
+        fee = 0.0
+        if o and today in (o.get("fill_days") or []):
+            read = self.fees.get(self.ticker, (None, ""))[0]
+            fee = FEE_USD if read is None else read
+        return rest, e["entry"], price, fee, rest * (e["entry"] - price) - fee
+
+    def show_buy_bubble(self, e, draft):
+        """Beside the new buy price: what the change makes, "9,334 x (0.0133 - 0.0126) - 6.95 = +$0.58" (green
+        when it gains, red when it loses)."""
+        got = self.buy_change(e, draft) if e else None
+        box = self.boxes.get("entry")
+        bubble = getattr(self, "buy_bubble", None)
+        if got is None or box is None or not box.isVisible():
+            if bubble is not None:
+                bubble.hide()
+            return
+        if bubble is None:
+            bubble = self.buy_bubble = QLabel(self)
+            bubble.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        rest, old, new, fee, net = got
+        bubble.setText(f"{rest:,} x ({fmt_price(old)} - {fmt_price(new)})" + (f" - {fee:.2f}" if fee else "")
+                       + f" = {'+' if net >= 0 else '-'}${abs(net):,.2f}")
+        bg, border = ("#0f3d1a", "#1db31d") if net >= 0 else ("#4a1014", "#e0404f")
+        bubble.setStyleSheet(f"QLabel {{ background: {bg}; color: #ffffff; border: 1px solid {border}; "
+                             f"border-radius: 6px; padding: 3px 8px; font-weight: bold; }}")
+        bubble.setToolTip("")
+        bubble.adjustSize()
+        # on the new price's line, after its +/- and pin (over the empty space before the line's name)
+        tools = [w for w in self.price_tools.get("entry", ()) if w.isVisible()]
+        after = tools[-1] if tools else box
+        at = after.mapTo(self, QPoint(after.width() + 6, after.height() // 2))
+        x = min(at.x(), max(self.width() - bubble.width() - 2, 0))
+        bubble.move(x, at.y() - bubble.height() // 2)
+        bubble.show()
+        bubble.raise_()
+
     def draft_typed(self, key, text):
         e = self.drafting()
         if e is None:
@@ -5419,6 +5467,7 @@ class ChecklistPanel(QWidget):
             for i, w in enumerate(tools):
                 w.setVisible(not order or (changeable and i == 0))     # the pin: only before Buy ATM
         draft = self.draft_values(order) if changeable else None
+        self.show_buy_bubble(order, draft)
         if draft is None and not (order and order.get("state") == "buy_open"):
             self.draft = {}         # (no open buy any more; one busy for a moment keeps its new values)
         for key, tools in self.draft_tools.items():
