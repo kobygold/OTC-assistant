@@ -4379,8 +4379,9 @@ class ChecklistPanel(QWidget):
         rest, old, new, fee, net = got
         bg, border, bright = ("#0f3d1a", "#1db31d", "#4cff6a") if net >= 0 else ("#4a1014", "#e0404f", "#ff6b78")
         bubble.setTextFormat(Qt.TextFormat.RichText)
-        bubble.setText(html.escape(f"{rest:,} x ({fmt_price(old)} - {fmt_price(new)})" + (f" - {fee:.2f}" if fee else "")
-                                   + " = ") + f'<span style="color:{bright}">{"+" if net >= 0 else "-"}${abs(net):,.2f}</span>')
+        title = "שינוי הפקודה יגרום לרווח נוסף של:" if net >= 0 else "שינוי הפקודה יגרום להפסד נוסף של:"
+        bubble.setText(f'<div dir="rtl" align="right">{title}</div><div dir="ltr">' + html.escape(f"{rest:,} x ({fmt_price(old)} - {fmt_price(new)})" + (f" - {fee:.2f}" if fee else "")
+                                   + " = ") + f'<span style="color:{bright}">{"+" if net >= 0 else "-"}${abs(net):,.2f}</span></div>')
         bubble.setStyleSheet(f"QLabel {{ background: {bg}; color: #ffffff; border: 1px solid {border}; "
                              f"border-radius: 6px; padding: 3px 8px; font-weight: bold; }}")
         bubble.setToolTip("")
