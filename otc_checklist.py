@@ -280,7 +280,8 @@ def is_trips(price: float) -> bool:
     return price < 0.001
 
 
-def plan(bid, ask, bids, usd=POSITION_USD, entry=None, exit=None, stop=None, fee=FEE_USD, shares=None, under=None):
+def plan(bid, ask, bids, usd=POSITION_USD, entry=None, exit=None, stop=None, fee=FEE_USD, shares=None, under=None,
+         buy_fees=None, sell_due=None):
     """The trade from the quote and the Level II bids [(mm, price, size, level)], highest first:
     {entry, exit, shares, stop, profit, loss, ratio, profit_gross, loss_gross (in $, without the fees), profit_usd,
     loss_usd (with them), auto}; parts that can't be worked out are None.
@@ -316,13 +317,16 @@ def plan(bid, ask, bids, usd=POSITION_USD, entry=None, exit=None, stop=None, fee
         out["profit"] = (out["exit"] - out["entry"]) / out["entry"] * 100
     if out["entry"] and out["stop"] is not None:
         out["loss"] = (out["entry"] - out["stop"]) / out["entry"] * 100
-    # one buy's fee and one sell's (never more than the sale brings)
+    # the fees: the buy's (buy_fees: an ATM trade's paid and still due, else one fee) and the sell's (sell_due:
+    # what's still due of it, else one fee) - a sell's never more than the sale brings
+    buys = fee if buy_fees is None else buy_fees
+    sells = fee if sell_due is None else sell_due
     if out["shares"] and out["entry"] and out["exit"]:
         out["profit_gross"] = out["shares"] * (out["exit"] - out["entry"])
-        out["profit_usd"] = out["profit_gross"] - fee - sell_fee(fee, out["shares"] * out["exit"])
+        out["profit_usd"] = out["profit_gross"] - buys - sell_fee(sells, out["shares"] * out["exit"])
     if out["shares"] and out["entry"] and out["stop"] is not None:
         out["loss_gross"] = -out["shares"] * (out["entry"] - out["stop"])
-        out["loss_usd"] = out["loss_gross"] - fee - sell_fee(fee, out["shares"] * out["stop"])
+        out["loss_usd"] = out["loss_gross"] - buys - sell_fee(sells, out["shares"] * out["stop"])
     if out["profit"] is not None and out["loss"]:
         out["ratio"] = out["profit"] / out["loss"]
     return out
@@ -460,7 +464,7 @@ def scan_checks(rows, market_days, rng, period, q, bids, asks, has_l2, usd=POSIT
     ask = (q or {}).get("ASK_PRICE") or (asks[0][1] if asks else None)
     if inputs:
         p = plan(bid, ask, bids, inputs["usd"], inputs["entry"], inputs["exit"], inputs["stop"], inputs["fee"],
-                 inputs["shares"], inputs.get("under"))
+                 inputs["shares"], inputs.get("under"), inputs.get("buy_fees"), inputs.get("sell_due"))
     else:
         p = plan(bid, ask, bids, usd)
     out = {}
@@ -2988,6 +2992,44 @@ class AtmTrades(QObject):
                                                                                    for o in orders)
         return n_today, avg, several
 
+    def fee_outlook(self, e, fee, new_buy=False):
+        """An ATM trade's fees as Schwab charges them (once per order and day it fills; a changed order is a new
+        one): (buy fees: those paid - Schwab's own when read, else a fee per order and fill day - and the open buy's
+        still due, sell fee still due, the lines telling them). new_buy: a new buy order would go out (Update Buy's
+        new values typed). The sell's due: none more when its order already filled today (charged), else a fee."""
+        account = e.get("account") or self.chosen_account()
+        orders = {o["id"]: o for o in self.schwab_orders.get(account, [])}
+        today = market_day(datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S"))
+        ids = self.trade_order_ids(e, with_pl=False) - {str(e.get("sell_id") or "")}
+        paid, lines, guessed = 0.0, [], False
+        for oid in sorted(ids):
+            o = orders.get(oid)
+            if o is None or o.get("side") != "BUY" or not int(o.get("filled") or 0):
+                continue
+            actual = self.order_actual(account, oid)
+            if actual and int(actual.get("shares") or 0) >= int(o["filled"]):
+                paid += actual.get("fee") or 0.0
+            else:
+                paid += fee * max(1, len(o.get("fill_days") or []))
+                guessed = True
+        if not paid and int(e.get("filled") or 0):     # (bought, its orders not in Schwab's list now)
+            paid, guessed = fee, True
+        due = 0.0
+        if e.get("state") == "buy_open":
+            o = orders.get(str(e.get("order_id") or ""))
+            if new_buy or not (o and today in (o.get("fill_days") or [])):
+                due = fee           # (its rest: a fee once it fills - not again the day it already filled)
+        sell_due = fee
+        if e.get("state") == "sell_open":
+            o = orders.get(str(e.get("sell_id") or ""))
+            if o and today in (o.get("fill_days") or []):
+                sell_due = 0.0      # (charged today with its first fill)
+        lines.append(f"buy: ${paid:.2f} paid" + (" (estimated)" if guessed else "") + (f" + ${due:.2f} when the rest fills"
+                                                                                    if due else ""))
+        lines.append(f"sell: ${sell_due:.2f}" + (" (never more than the sale brings)" if sell_due else
+                                                 " more (charged today with its first fill)"))
+        return round(paid + due, 2), sell_due, "; ".join(lines)
+
     def live_order(self, e):
         """The trade's open order (its buy while buy_open, its sell while sell_open) in Schwab's latest list of
         its account's orders (order_info()), or None."""
@@ -5061,10 +5103,13 @@ class ChecklistPanel(QWidget):
         i = self.plan_inputs(self.ticker)
         default, usd, fee, fee_details, fee_used = i["default"], i["usd"], i["fee_read"], i["fee_details"], i["fee"]
         order, shares, pinned_shares = i["order"], i["shares"], i["pinned_shares"]
-        p = plan(bid, ask, self.bids, usd, i["entry"], i["exit"], i["stop"], fee_used, shares, i["under"])
+        p = plan(bid, ask, self.bids, usd, i["entry"], i["exit"], i["stop"], fee_used, shares, i["under"],
+                 i["buy_fees"], i["sell_due"])
         if pinned_shares and p["entry"]:
             usd = round(pinned_shares * p["entry"], 6)
         self.last_plan = (p, usd)       # for the trade plan the ticker copies
+        fees_said = (f"the trade's fees ({i['fees_text']})" if i.get("fees_text") else
+                     f"the buy's ${fee_used:.2f} fee - the sell's (${fee_used:.2f}, never more than the sale brings)")
         auto = p["auto"]
         pct = lambda v: NA if v is None else f"{v:+.1f}%"
         price = lambda v: NA if v is None else fmt_price(v)
@@ -5094,9 +5139,9 @@ class ChecklistPanel(QWidget):
             "profit_gross": (INFO, usd_text(p["profit_gross"]), "amount of stocks x (exit - entry), without the fees"),
             "loss_gross": (INFO, usd_text(p["loss_gross"]), "-amount of stocks x (entry - stop), without the fees"),
             "profit_usd": (INFO, usd_text(p["profit_usd"]),
-                           f"amount of stocks x (exit - entry) - the buy's ${fee_used:.2f} fee - the sell's (${fee_used:.2f}, never more than the sale brings)"),
+                           "amount of stocks x (exit - entry) - " + fees_said),
             "loss_usd": (INFO, usd_text(p["loss_usd"]),
-                         f"-amount of stocks x (entry - stop) - the buy's ${fee_used:.2f} fee - the sell's (${fee_used:.2f}, never more than the sale brings)"),
+                         "-amount of stocks x (entry - stop) - " + fees_said),
             "ratio": (INFO, f"1:{p['ratio']:.2f}" if p["ratio"] is not None else NA, "1 : profit % / loss % (the fees are left out)"),
         }
 
@@ -5173,7 +5218,13 @@ class ChecklistPanel(QWidget):
         under = None
         if order and order.get("state") == "buy_open":
             under = price if new is not None and changed else order["entry"]
+        buy_fees = sell_due = None
+        fees_text = ""
+        if order and order.get("state") in ("buy_open", "bought", "sell_open"):
+            buy_fees, sell_due, fees_text = self.atm.fee_outlook(order, FEE_USD if fee is None else fee,
+                                                                 new_buy=bool(new is not None and changed))
         return {"usd": usd, "entry": own.get("entry"), "exit": own.get("exit"), "stop": own.get("stop"), "under": under,
+                "buy_fees": buy_fees, "sell_due": sell_due, "fees_text": fees_text,
                 "fee": FEE_USD if fee is None else fee, "shares": shares, "default": default, "fee_read": fee,
                 "fee_details": fee_details, "order": order, "pinned_shares": pinned_shares}
 
