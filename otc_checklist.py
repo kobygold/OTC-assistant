@@ -641,6 +641,39 @@ def red_x_icon(color="#d0101a"):
     return QIcon(pix)
 
 
+class SpeechBubble(QLabel):
+    """A comics bubble: a rounded box with a small arrow on its right pointing at what it tells of."""
+    ARROW = 9
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.bg, self.border = QColor("#0f3d1a"), QColor("#1db31d")
+        self.setContentsMargins(8, 3, 8 + self.ARROW, 3)
+        self.setStyleSheet("QLabel { background: transparent; color: #ffffff; font-weight: bold; }")
+
+    def set_colors(self, bg, border):
+        self.bg, self.border = QColor(bg), QColor(border)
+        self.update()
+
+    def paintEvent(self, event):
+        from PyQt6.QtGui import QPainterPath
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        box = QRectF(self.rect()).adjusted(0.5, 0.5, -self.ARROW - 0.5, -0.5)
+        path = QPainterPath()
+        path.addRoundedRect(box, 6, 6)
+        mid = box.center().y()
+        arrow = QPainterPath()
+        arrow.addPolygon(QPolygonF([QPointF(box.right() - 1, mid - 6), QPointF(self.width() - 0.5, mid),
+                                    QPointF(box.right() - 1, mid + 6)]))
+        path = path.united(arrow)
+        painter.setPen(QPen(self.border, 1))
+        painter.setBrush(self.bg)
+        painter.drawPath(path)
+        painter.end()
+        super().paintEvent(event)
+
+
 class CopyBox(QWidget):
     """A value with a small copy button on its left (the line's left end), shown while the mouse is over them."""
     def __init__(self, value, shown_text, parent=None, copy_text=None):
@@ -4374,7 +4407,7 @@ class ChecklistPanel(QWidget):
             if bubble is not None:
                 bubble.deleteLater()
             # (the window's: to the left of the checklist's left column, over what's beside the panel)
-            bubble = self.buy_bubble = QLabel(top)
+            bubble = self.buy_bubble = SpeechBubble(top)
             bubble.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         rest, old, new, fee, net = got
         bg, border, bright = ("#0f3d1a", "#1db31d", "#4cff6a") if net >= 0 else ("#4a1014", "#e0404f", "#ff6b78")
@@ -4383,14 +4416,13 @@ class ChecklistPanel(QWidget):
         math = html.escape(f"{rest:,} x ({fmt_price(old)} - {fmt_price(new)})" + (f" - {fee:.2f}" if fee else "") + " =")
         bubble.setText(f'<div dir="rtl" align="right">{title}</div><div dir="ltr"><span style="color:#ffd84a">{math}</span> '
                        f'<span style="color:{bright}">{"+" if net >= 0 else "-"}${abs(net):,.2f}</span></div>')
-        bubble.setStyleSheet(f"QLabel {{ background: {bg}; color: #ffffff; border: 1px solid {border}; "
-                             f"border-radius: 6px; padding: 3px 8px; font-weight: bold; }}")
+        bubble.set_colors(bg, border)
         bubble.setToolTip("")
         bubble.adjustSize()
-        # on the entry's line, its right end at the panel's left edge (left of the left column)
+        # on the entry's line, its arrow's tip at the panel's left edge (pointing at the left column)
         at = lock.mapTo(top, QPoint(0, lock.height() // 2))
         edge = self.mapTo(top, QPoint(0, 0)).x()
-        bubble.move(max(edge - bubble.width() - 4, 0), at.y() - bubble.height() // 2)
+        bubble.move(max(edge - bubble.width() - 1, 0), at.y() - bubble.height() // 2)
         bubble.show()
         bubble.raise_()
 
