@@ -5139,8 +5139,10 @@ class ChecklistPanel(QWidget):
         usd = own.get("size", default)
         fee, fee_details = self.fees.get(ticker, (None, "No ticker"))
         order = self.order(ticker) if ticker else None
+        # (the buy still open, partly filled or not: the whole order's amount; then the stocks owned)
         shares = ((self.atm.remaining(order) if order.get("state") in ("bought", "sell_open") else 0)
-                  or order.get("filled") or order.get("shares")) if order else None
+                  or (order.get("shares") if order.get("state") == "buy_open" else order.get("filled"))
+                  or order.get("shares")) if order else None
         if order:
             own["entry"] = order["entry"]       # the buy's price: exit and stop are worked out from it
         if order and order.get("state") == "sell_open" and order.get("sell_price"):
