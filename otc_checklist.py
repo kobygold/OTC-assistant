@@ -4359,15 +4359,22 @@ class ChecklistPanel(QWidget):
     def show_buy_bubble(self, e, draft):
         """Beside the new buy price: what the change makes, "9,334 x (0.0133 - 0.0126) - 6.95 = +$0.58" (green
         when it gains, red when it loses)."""
-        got = self.buy_change(e, draft) if e else None
-        box = self.boxes.get("entry")
+        # only a new buy price typed / stepped (not pinned back to the order's, nor the order updated with it)
+        got = self.buy_change(e, draft) if e and self.draft.get("entry") else None
+        # the entry's left-column cell: the order's box while it can be changed, else the fixed one
+        lock = next((w for w in (self.order_edits.get("entry"), self.locked.get("entry"))
+                     if w is not None and w.isVisible()), None)
         bubble = getattr(self, "buy_bubble", None)
-        if got is None or box is None or not box.isVisible():
+        if got is None or lock is None or not lock.isVisible():
             if bubble is not None:
                 bubble.hide()
             return
-        if bubble is None:
-            bubble = self.buy_bubble = QLabel(self)
+        top = self.window()
+        if bubble is None or bubble.parent() is not top:
+            if bubble is not None:
+                bubble.deleteLater()
+            # (the window's: to the left of the checklist's left column, over what's beside the panel)
+            bubble = self.buy_bubble = QLabel(top)
             bubble.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         rest, old, new, fee, net = got
         bubble.setText(f"{rest:,} x ({fmt_price(old)} - {fmt_price(new)})" + (f" - {fee:.2f}" if fee else "")
@@ -4377,14 +4384,18 @@ class ChecklistPanel(QWidget):
                              f"border-radius: 6px; padding: 3px 8px; font-weight: bold; }}")
         bubble.setToolTip("")
         bubble.adjustSize()
-        # on the new price's line, after its +/- and pin (over the empty space before the line's name)
-        tools = [w for w in self.price_tools.get("entry", ()) if w.isVisible()]
-        after = tools[-1] if tools else box
-        at = after.mapTo(self, QPoint(after.width() + 6, after.height() // 2))
-        x = min(at.x(), max(self.width() - bubble.width() - 2, 0))
-        bubble.move(x, at.y() - bubble.height() // 2)
+        # on the entry's line, its right end at the panel's left edge (left of the left column)
+        at = lock.mapTo(top, QPoint(0, lock.height() // 2))
+        edge = self.mapTo(top, QPoint(0, 0)).x()
+        bubble.move(max(edge - bubble.width() - 4, 0), at.y() - bubble.height() // 2)
         bubble.show()
         bubble.raise_()
+
+    def hideEvent(self, event):
+        bubble = getattr(self, "buy_bubble", None)
+        if bubble is not None:
+            bubble.hide()           # (the window's, not the panel's: hidden with it)
+        super().hideEvent(event)
 
     def draft_typed(self, key, text):
         e = self.drafting()
