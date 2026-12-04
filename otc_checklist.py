@@ -280,7 +280,7 @@ def is_trips(price: float) -> bool:
     return price < 0.001
 
 
-def plan(bid, ask, bids, usd=POSITION_USD, entry=None, exit=None, stop=None, fee=FEE_USD, shares=None):
+def plan(bid, ask, bids, usd=POSITION_USD, entry=None, exit=None, stop=None, fee=FEE_USD, shares=None, under=None):
     """The trade from the quote and the Level II bids [(mm, price, size, level)], highest first:
     {entry, exit, shares, stop, profit, loss, ratio, profit_gross, loss_gross (in $, without the fees), profit_usd,
     loss_usd (with them), auto}; parts that can't be worked out are None.
@@ -302,7 +302,7 @@ def plan(bid, ask, bids, usd=POSITION_USD, entry=None, exit=None, stop=None, fee
     if out["shares"] and bids:
         # the bids under the entry only (the checklist's "bids below the entry": a new entry moves the stop,
         # and an open buy's own bid isn't counted); a trips entry joins the bid: the bids at it count too
-        e = out["entry"]
+        e = under or out["entry"]     # (under: an open buy's order price, when the entry is an average)
         total = 0
         for _, price, size, _ in bids:
             if e and (price > e + 1e-12 if is_trips(e) else price >= e - 1e-12):
@@ -460,7 +460,7 @@ def scan_checks(rows, market_days, rng, period, q, bids, asks, has_l2, usd=POSIT
     ask = (q or {}).get("ASK_PRICE") or (asks[0][1] if asks else None)
     if inputs:
         p = plan(bid, ask, bids, inputs["usd"], inputs["entry"], inputs["exit"], inputs["stop"], inputs["fee"],
-                 inputs["shares"])
+                 inputs["shares"], inputs.get("under"))
     else:
         p = plan(bid, ask, bids, usd)
     out = {}
@@ -5061,7 +5061,7 @@ class ChecklistPanel(QWidget):
         i = self.plan_inputs(self.ticker)
         default, usd, fee, fee_details, fee_used = i["default"], i["usd"], i["fee_read"], i["fee_details"], i["fee"]
         order, shares, pinned_shares = i["order"], i["shares"], i["pinned_shares"]
-        p = plan(bid, ask, self.bids, usd, i["entry"], i["exit"], i["stop"], fee_used, shares)
+        p = plan(bid, ask, self.bids, usd, i["entry"], i["exit"], i["stop"], fee_used, shares, i["under"])
         if pinned_shares and p["entry"]:
             usd = round(pinned_shares * p["entry"], 6)
         self.last_plan = (p, usd)       # for the trade plan the ticker copies
@@ -5169,7 +5169,11 @@ class ChecklistPanel(QWidget):
         pinned_shares = int(own["shares"]) if not order and own.get("shares") else None
         if pinned_shares:               # the amount pinned for this ticker: the $ follows it
             shares = pinned_shares
-        return {"usd": usd, "entry": own.get("entry"), "exit": own.get("exit"), "stop": own.get("stop"),
+        # (the safety net: from the bids under the order's price, as the trade's live one - not the average)
+        under = None
+        if order and order.get("state") == "buy_open":
+            under = price if new is not None and changed else order["entry"]
+        return {"usd": usd, "entry": own.get("entry"), "exit": own.get("exit"), "stop": own.get("stop"), "under": under,
                 "fee": FEE_USD if fee is None else fee, "shares": shares, "default": default, "fee_read": fee,
                 "fee_details": fee_details, "order": order, "pinned_shares": pinned_shares}
 
