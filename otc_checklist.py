@@ -4377,9 +4377,10 @@ class ChecklistPanel(QWidget):
             bubble = self.buy_bubble = QLabel(top)
             bubble.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         rest, old, new, fee, net = got
-        bubble.setText(f"{rest:,} x ({fmt_price(old)} - {fmt_price(new)})" + (f" - {fee:.2f}" if fee else "")
-                       + f" = {'+' if net >= 0 else '-'}${abs(net):,.2f}")
-        bg, border = ("#0f3d1a", "#1db31d") if net >= 0 else ("#4a1014", "#e0404f")
+        bg, border, bright = ("#0f3d1a", "#1db31d", "#4cff6a") if net >= 0 else ("#4a1014", "#e0404f", "#ff6b78")
+        bubble.setTextFormat(Qt.TextFormat.RichText)
+        bubble.setText(html.escape(f"{rest:,} x ({fmt_price(old)} - {fmt_price(new)})" + (f" - {fee:.2f}" if fee else "")
+                                   + " = ") + f'<span style="color:{bright}">{"+" if net >= 0 else "-"}${abs(net):,.2f}</span>')
         bubble.setStyleSheet(f"QLabel {{ background: {bg}; color: #ffffff; border: 1px solid {border}; "
                              f"border-radius: 6px; padding: 3px 8px; font-weight: bold; }}")
         bubble.setToolTip("")
