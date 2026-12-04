@@ -4389,13 +4389,35 @@ class ChecklistPanel(QWidget):
             fee = FEE_USD if read is None else read
         return rest, e["entry"], price, fee, rest * (e["entry"] - price) - fee
 
+    def sell_change(self, e):
+        """A new exit typed for the open sell order: (the shares it has left to sell, the new price, the order's, the
+        new order's fee - charged again when the order already filled today; never more than the sale brings -, the
+        net: amount x (new - order's) - fee), else None."""
+        price, old = self.sell_draft_price(e), e.get("sell_price")
+        if not price or not old or abs(price - old) < 1e-9:
+            return None
+        o = self.atm.live_order(e)
+        rest = (int(o.get("shares") or 0) if o else
+                max(self.atm.remaining(e) - int(e.get("sell_filled") or 0), 0))
+        today = market_day(datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S"))
+        fee = 0.0
+        if o and today in (o.get("fill_days") or []):
+            read = self.fees.get(self.ticker, (None, ""))[0]
+            fee = sell_fee(FEE_USD if read is None else read, rest * price)
+        return rest, price, old, fee, rest * (price - old) - fee
+
     def show_buy_bubble(self, e, draft):
         """Beside the new buy price: what the change makes, "9,334 x (0.0133 - 0.0126) - 6.95 = +$0.58" (green
         when it gains, red when it loses)."""
-        # only a new buy price typed / stepped (not pinned back to the order's, nor the order updated with it)
-        got = self.buy_change(e, draft) if e and self.draft.get("entry") else None
-        # the entry's left-column cell: the order's box while it can be changed, else the fixed one
-        lock = next((w for w in (self.order_edits.get("entry"), self.locked.get("entry"))
+        # only a new buy price typed / stepped (not pinned back to the order's, nor the order updated with it); the
+        # open sell's the same with its new exit (Update Sell's)
+        got, key = None, "entry"
+        if e and e.get("state") == "sell_open":
+            got, key = self.sell_change(e), "exit"
+        elif e and self.draft.get("entry"):
+            got = self.buy_change(e, draft)
+        # the line's left-column cell: the order's box while it can be changed, else the fixed one
+        lock = next((w for w in (self.order_edits.get(key), self.locked.get(key))
                      if w is not None and w.isVisible()), None)
         bubble = getattr(self, "buy_bubble", None)
         if got is None or lock is None or not lock.isVisible():
