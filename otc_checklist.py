@@ -4403,7 +4403,18 @@ class ChecklistPanel(QWidget):
         fee = 0.0
         if o and today in (o.get("fill_days") or []):
             read = self.fees.get(self.ticker, (None, ""))[0]
-            fee = sell_fee(FEE_USD if read is None else read, rest * price)
+            full = FEE_USD if read is None else read
+            # Schwab charged the order today at most what it sold for (a small sale: less than the fee); kept, its
+            # rest would pay the fee's rest today: only the new order's fee beyond that is the change's
+            charged = full
+            if (o.get("fill_days") or []) == [today]:
+                actual = self.atm.order_actual(e.get("account") or self.atm.chosen_account(), o["id"])
+                if actual and int(actual.get("shares") or 0) >= int(o.get("filled") or 0):
+                    charged = actual.get("fee") or 0.0
+                else:
+                    charged = sell_fee(full, int(o.get("filled") or 0) * (o.get("fill_price") or old))
+            kept = sell_fee(max(full - charged, 0.0), rest * old)
+            fee = round(max(sell_fee(full, rest * price) - kept, 0.0), 2)
         return rest, price, old, fee, rest * (price - old) - fee
 
     def show_buy_bubble(self, e, draft):
