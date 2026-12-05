@@ -978,6 +978,9 @@ def checklist_view(panel):
                             for i, e in enumerate(row_edits(panel, box))]
             row["tools"] = [{"i": i, "name": b.objectName(), "text": b.text(), "tip": b.toolTip(), "enabled": b.isEnabled(),
                              "pinned": bool(b.property("pinned"))} for i, b in enumerate(row_tools(panel, box))]
+            cb = getattr(panel, "change_bubble", None)
+            if cb and cb["key"] == item.key:
+                row["bubble"] = cb      # (the new buy price's / exit's change: what it makes, the desktop's bubble)
             rows.append(row)
         sections.append({"title": name, "rows": rows})
     buttons = [{"id": attr, "name": b.objectName(), "text": b.text(), "enabled": b.isEnabled(), "tip": b.toolTip(),

@@ -820,6 +820,10 @@ function renderChecklist(view) {
         out += `<div class="ckRow"><span class="lab" data-tip="${esc(r.tip + (r.value_tip ? "\n\n" + r.value_tip : ""))}">${mark(r)}${esc(r.text)}</span>` +
           `<span class="tools" dir="ltr">${(r.tools || []).filter(t => !minus(t)).map(tool).join("")}</span>` +
           `<span class="valBox" dir="ltr">${(r.tools || []).filter(minus).map(tool).join("")}${val}</span><span dir="ltr" class="plan">${esc(r.plan || "")}</span></div>`;
+        // the new buy price's / exit's change: what it makes (the desktop's bubble), its arrow up at the Plan value
+        const cb = r.bubble;
+        if (cb) out += `<div class="chgBubble ${cb.net >= 0 ? "gain" : "loss"}"><div dir="rtl">${esc(cb.title)}</div>` +
+          `<div dir="ltr"><span class="chgMath">${esc(cb.math)}</span> <span class="chgNet">${esc(cb.result)}</span></div></div>`;
       } else {
         out += `<button class="ckItem" ${r.kind === "manual" ? `data-mark="${esc(r.key)}"` : `data-tip="${esc(r.tip + (r.value_tip ? "\n\n" + r.value_tip : ""))}"`}>${mark(r)}<span>${esc(r.text)}` +
           (r.value ? ` <span dir="ltr" class="itemVal" style="color:${esc(r.value_color || "#9aa3ad")}">· ${esc(r.value)}</span>` : "") + `</span></button>`;

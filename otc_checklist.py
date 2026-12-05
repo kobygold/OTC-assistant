@@ -4429,7 +4429,16 @@ class ChecklistPanel(QWidget):
             got = self.buy_change(e, draft)
         # the line's left-column cell: the order's box while it can be changed, else the fixed one
         lock = next((w for w in (self.order_edits.get(key), self.locked.get(key))
-                     if w is not None and w.isVisible()), None)
+                     if w is not None and not w.isHidden()), None)
+        # (the Mini App's too: its hidden copy of the panel shows it under the line)
+        self.change_bubble = None
+        if got is not None and lock is not None:
+            rest, old, new, fee, net = got
+            self.change_bubble = {
+                "key": key, "net": round(net, 2), "fee": fee,
+                "title": "שינוי הפקודה יגרום לרווח נוסף של:" if net >= 0 else "שינוי הפקודה יגרום להפסד נוסף של:",
+                "math": f"{rest:,} x ({fmt_price(old)} - {fmt_price(new)})" + (f" - {fee:.2f}" if fee else "") + " =",
+                "result": f"{'+' if net >= 0 else '-'}${abs(net):,.2f}"}
         bubble = getattr(self, "buy_bubble", None)
         if got is None or lock is None or not lock.isVisible():
             if bubble is not None:
@@ -4442,13 +4451,12 @@ class ChecklistPanel(QWidget):
             # (the window's: to the left of the checklist's left column, over what's beside the panel)
             bubble = self.buy_bubble = SpeechBubble(top)
             bubble.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        rest, old, new, fee, net = got
+        cb = self.change_bubble
+        net = cb["net"]
         bg, border, bright = ("#0f3d1a", "#1db31d", "#4cff6a") if net >= 0 else ("#4a1014", "#e0404f", "#ff6b78")
         bubble.setTextFormat(Qt.TextFormat.RichText)
-        title = "שינוי הפקודה יגרום לרווח נוסף של:" if net >= 0 else "שינוי הפקודה יגרום להפסד נוסף של:"
-        math = html.escape(f"{rest:,} x ({fmt_price(old)} - {fmt_price(new)})" + (f" - {fee:.2f}" if fee else "") + " =")
-        bubble.setText(f'<div dir="rtl" align="right">{title}</div><div dir="ltr"><span style="color:#ffd84a">{math}</span> '
-                       f'<span style="color:{bright}">{"+" if net >= 0 else "-"}${abs(net):,.2f}</span></div>')
+        bubble.setText(f'<div dir="rtl" align="right">{cb["title"]}</div><div dir="ltr"><span style="color:#ffd84a">'
+                       f'{html.escape(cb["math"])}</span> <span style="color:{bright}">{html.escape(cb["result"])}</span></div>')
         bubble.set_colors(bg, border)
         bubble.setToolTip("")
         bubble.adjustSize()

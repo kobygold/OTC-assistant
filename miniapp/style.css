@@ -334,3 +334,15 @@ button:disabled { opacity: 0.6; }
 /* − left of the box */
 .ckRow { grid-template-columns: minmax(0, 1fr) auto auto 68px !important; }
 .ckRow .valBox { display: flex; gap: 3px; align-items: center; justify-content: flex-end; min-width: 120px; }
+
+/* the new buy price's / exit's change (the desktop's bubble): under its line, the arrow up at the Plan column */
+.chgBubble { position: relative; margin: 8px 0 4px; padding: 4px 9px; border-radius: 7px; border: 1px solid;
+  color: #fff; font-weight: 700; font-size: 13px; line-height: 1.35; }
+.chgBubble::before, .chgBubble::after { content: ""; position: absolute; left: 22px; border: 7px solid transparent; border-top: 0; }
+.chgBubble::before { top: -8px; border-bottom: 8px solid var(--chg-border); }
+.chgBubble::after { top: -6px; border-bottom: 7px solid var(--chg-bg); left: 23px; border-width: 0 6px 7px; }
+.chgBubble.gain { --chg-bg: #0f3d1a; --chg-border: #1db31d; background: var(--chg-bg); border-color: var(--chg-border); }
+.chgBubble.loss { --chg-bg: #4a1014; --chg-border: #e0404f; background: var(--chg-bg); border-color: var(--chg-border); }
+.chgBubble .chgMath { color: #ffd84a; font-family: var(--mono); }
+.chgBubble.gain .chgNet { color: #4cff6a; }
+.chgBubble.loss .chgNet { color: #ff6b78; }
