@@ -9,6 +9,7 @@ Keep these files in the SAME FOLDER:
   otc_chart.py       the candlestick chart
   otc_zones.py       support and resistance zones, and the channel search
   app_icon.ico       the window, taskbar and shortcut icon
+  otc_markets_icon.png, x_icon.png   the OTC-Markets and X (Twitter) buttons' logos
 
 Install once:   pip install PyQt6 numpy schwab-py
                 (Windows only: also  pip install tzdata)
@@ -71,7 +72,7 @@ from otc_update import Updater
 from otc_server_link import ServerLink, SharedData, set_link
 
 APP_NAME = "OTC Assistant"
-APP_VERSION = "2.7.338"
+APP_VERSION = "2.7.339"
 
 APP_DIR = Path(__file__).resolve().parent
 ORDER_LOG = APP_DIR / "order_log.txt"   # the Monitor tab's Order Log, kept between runs (this computer's)
@@ -88,6 +89,8 @@ DRAWINGS_PATH = APP_DIR / "drawings.json"     # the chart drawings, per ticker
 DB_PATH = APP_DIR / "otc_daily.db"
 NEWS_DB = APP_DIR / "news.db"       # the news channel's history (this computer's server writes it: otc_news_db)
 ICON_PATH = APP_DIR / "app_icon.ico"
+OTC_ICON_PATH = APP_DIR / "otc_markets_icon.png"     # the OTC-Markets button's logo
+X_ICON_PATH = APP_DIR / "x_icon.png"                 # the X (Twitter) search button's logo
 CAPTION_MAX = 1024      # Telegram: a picture's text at most this long
 REJECT_KEEP_S = 60      # the Orders button: a rejection kept on it this long (not covered by the next news)
 SHOTS_DIR = APP_DIR / "screenshots"     # the camera's pictures (the chart and its Level II)
@@ -1270,13 +1273,25 @@ class MainWindow(QMainWindow):
         self.chart_fav_ticker = ""
         self.chart_name = ""
         row.addWidget(self.chart_fav_btn)
-        # (Enter in the box shows the chart) OTC-Markets: the ticker's overview page on OTC Markets, in the
-        # browser (its news: the News tab under the chart)
-        self.otc_btn = otc_btn = QPushButton("OTC-Markets")
+        # (Enter in the box shows the chart) OTC-Markets (its logo): the ticker's overview page on OTC Markets, in
+        # the browser (its news: the News tab under the chart); X (its logo): the $ticker's search on X (Twitter)
+        self.otc_btn = otc_btn = QToolButton()
+        otc_btn.setIcon(QIcon(str(OTC_ICON_PATH)))
+        otc_btn.setIconSize(QSize(51, 18))
+        otc_btn.setAutoRaise(True)
+        otc_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         otc_btn.setToolTip("OTC-Markets: the chart's ticker's overview page on otcmarkets.com, in the browser")
         otc_btn.clicked.connect(self.open_otc_markets)
         self.news_told = set()          # the news keys a message was shown for (once)
         row.addWidget(otc_btn)
+        self.x_btn = x_btn = QToolButton()
+        x_btn.setIcon(QIcon(str(X_ICON_PATH)))
+        x_btn.setIconSize(QSize(18, 18))
+        x_btn.setAutoRaise(True)
+        x_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        x_btn.setToolTip("X (Twitter): the search for the chart's $ticker on x.com, in the browser")
+        x_btn.clicked.connect(self.open_x_search)
+        row.addWidget(x_btn)
         # the camera: the chart (its candles and volume, the entry and exit lines) and its Level II, a picture saved
         self.shot_btn = QToolButton()
         self.shot_btn.setIcon(camera_icon())
@@ -2922,6 +2937,16 @@ class MainWindow(QMainWindow):
             self.notify("Type a ticker first.", 4000)
             return
         QDesktopServices.openUrl(QUrl(f"https://www.otcmarkets.com/stock/{ticker}/overview"))
+
+    def open_x_search(self):
+        """The X button: the chart's ticker (else the one typed) as a $cashtag search on X (Twitter), its top
+        posts, in the default browser."""
+        ticker = (self.chart.ticker or self.chart_ticker.text()).strip().upper()
+        if not ticker:
+            self.notify("Type a ticker first.", 4000)
+            return
+        QDesktopServices.openUrl(QUrl.fromEncoded(
+            f"https://x.com/search?q=%24{ticker}&src=typed_query&f=top".encode()))
 
     def chart_from_box(self, ticker: str):
         """A ticker typed or picked in the Chart tab's box: shown (and so in the history, if it has data)."""
