@@ -58,7 +58,7 @@ def volume_at_prices(rows, day, step):
 
 class BarDelegate(QStyledItemDelegate):
     """The Volume column: a bar from the left - Schwab's (cyan), then the recorded (amber) - its length the row's
-    shares against the day's most at one price; the shares written at its left - dark where the bar is under them,
+    shares against the day's most at one price; the shares written at its right - dark where the bar is under them,
     light past it."""
 
     def paint(self, p, option, index):
@@ -74,9 +74,9 @@ class BarDelegate(QStyledItemDelegate):
             p.fillRect(QRectF(r.left() + w1, r.top(), max(w2, 1.0), r.height()), RECORDED)
         text = index.data(Qt.ItemDataRole.DisplayRole)
         if text:
-            # at the left, over the bar and past it: light on the dark background, dark on the bar (clipped to it)
-            box = QRectF(r.left() + 3, r.top(), r.width() - 3, r.height())
-            align = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+            # at the right (over the bar where it reaches them): light on the dark background, dark on the bar
+            box = QRectF(r.left(), r.top(), r.width() - 3, r.height())
+            align = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
             p.save()
             p.setPen(QColor("#e8e8e8"))
             p.drawText(box, align, text)
