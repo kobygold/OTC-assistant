@@ -58,7 +58,8 @@ def volume_at_prices(rows, day, step):
 
 class BarDelegate(QStyledItemDelegate):
     """The Volume column: a bar from the left - Schwab's (cyan), then the recorded (amber) - its length the row's
-    shares against the day's most at one price."""
+    shares against the day's most at one price; the shares written after the bar (inside its end, dark, when
+    there's no room after it)."""
 
     def paint(self, p, option, index):
         bg = index.data(Qt.ItemDataRole.BackgroundRole)
@@ -71,10 +72,22 @@ class BarDelegate(QStyledItemDelegate):
             p.fillRect(QRectF(r.left(), r.top(), max(w1, 1.0), r.height()), SCHWAB)
         if w2:
             p.fillRect(QRectF(r.left() + w1, r.top(), max(w2, 1.0), r.height()), RECORDED)
+        text = index.data(Qt.ItemDataRole.DisplayRole)
+        if text:
+            tw = option.fontMetrics.horizontalAdvance(text) + 8
+            end = r.left() + (w1 + w2 if w1 + w2 else 0)
+            if end + tw <= r.right():
+                p.setPen(QColor("#d8d8d8"))
+                p.drawText(QRectF(end + 4, r.top(), tw, r.height()), Qt.AlignmentFlag.AlignLeft
+                           | Qt.AlignmentFlag.AlignVCenter, text)
+            else:
+                p.setPen(QColor("#000000"))
+                p.drawText(QRectF(r.left(), r.top(), end - r.left() - 4, r.height()), Qt.AlignmentFlag.AlignRight
+                           | Qt.AlignmentFlag.AlignVCenter, text)
 
 
 class HistogramTable(QWidget):
-    """◀ the day ▶ and the price step - / + over the table (Price | Volume | Shares); set_rows() gives it the 1D
+    """◀ the day ▶ and the price step - / + beside the table (Price | Volume, the shares written in it); set_rows() gives it the 1D
     chart's minutes of a ticker (all the days read: the newest shown at first), set_quote() the Bid / Ask / Last."""
 
     def __init__(self, row_height=None):
@@ -122,8 +135,8 @@ class HistogramTable(QWidget):
         col.addStretch(1)
         lay.addWidget(bar)
 
-        t = self.table = QTableWidget(0, 3)
-        t.setHorizontalHeaderLabels(["Price", "Volume", "Shares"])
+        t = self.table = QTableWidget(0, 2)
+        t.setHorizontalHeaderLabels(["Price", "Volume"])
         t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         t.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         t.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -136,10 +149,8 @@ class HistogramTable(QWidget):
         hdr.setHighlightSections(False)
         hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         t.setItemDelegateForColumn(1, BarDelegate(t))
-        for col, align in ((0, Qt.AlignmentFlag.AlignLeft), (2, Qt.AlignmentFlag.AlignRight)):
-            t.horizontalHeaderItem(col).setTextAlignment(align | Qt.AlignmentFlag.AlignVCenter)
+        t.horizontalHeaderItem(0).setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         t.horizontalHeaderItem(1).setToolTip(
             "Each 1-minute candle's volume at its price (a minute that traded at several prices: spread evenly from "
             "its low to its high). Cyan: Schwab's 1m history; amber: the minutes it left out, from our stream's "
@@ -224,15 +235,14 @@ class HistogramTable(QWidget):
             # the Bid's / Ask's price cell (only it) green / red, "◀Bid" / "◀Ask" after the price; the last price's ◀
             side = {("bid",): "Bid", ("ask",): "Ask"}.get(tuple(names), "Bid/Ask" if names else "")
             label = f"{price:.{decimals}f}" + (f" ◀{side}" if side else " ◀" if price == last else "")
-            cells = (label, "", fmt_volume(sch + rc) if sch + rc else "")
+            cells = (label, fmt_volume(sch + rc) if sch + rc else "")       # (the shares: the bar's delegate writes)
             for c, text in enumerate(cells):
                 item = t.item(r, c)
                 if item is None:
                     item = QTableWidgetItem()
                     t.setItem(r, c, item)
                 item.setText(text)
-                item.setTextAlignment((Qt.AlignmentFlag.AlignRight if c == 2 else Qt.AlignmentFlag.AlignLeft)
-                                      | Qt.AlignmentFlag.AlignVCenter)
+                item.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
                 item.setBackground(bg if bg is not None and c == 0 else QColor(0, 0, 0, 0))
                 item.setForeground(QColor(BID_TEXT if names == ["bid"] else ASK_TEXT if names == ["ask"] else
                                           "#ffffff" if price == last else "#d8d8d8") if c == 0 else
