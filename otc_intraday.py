@@ -13,8 +13,8 @@ from otc_chart import eastern_date
 
 DAYS = 10       # calendar days of 1-minute candles to read
 MARKET_LOG = Path(__file__).resolve().parent / "market_log"     # the stream's record (otc_recorder)
-MIN_RECORDED = 100      # a recorded minute added under this volume: no (the stream's volume moves by a few shares
-                        # that Schwab's history never counts)
+MIN_RECORDED = 1        # a recorded minute added from this volume (all: the small ones, odd lots that Schwab's
+                        # history never counts, too - marked as all the recorded)
 
 
 def israel_time(millis: float) -> datetime:
