@@ -62,8 +62,8 @@ class HistogramChart(QWidget):
 
     def _layout(self):
         f = QFontMetrics(self.font())
-        left = f.horizontalAdvance("999.9M") + 10
-        return QRectF(left, 8, max(self.width() - left - 10, 10), max(self.height() - 8 - f.height() - 10, 10))
+        right = f.horizontalAdvance("999.9M") + 12        # the volume axis on the right, as the main chart's
+        return QRectF(8, 8, max(self.width() - right - 8, 10), max(self.height() - 8 - f.height() - 10, 10))
 
     def _prices(self):
         """Every step from the lowest price traded to the highest (the steps with no volume too: the gaps show)."""
@@ -93,8 +93,8 @@ class HistogramChart(QWidget):
             p.setPen(QPen(GRID, 1))
             p.drawLine(QPointF(area.left(), y), QPointF(area.right(), y))
             p.setPen(AXIS_TEXT)
-            p.drawText(QRectF(0, y - fm.height() / 2, area.left() - 6, fm.height()),
-                       Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, fmt_shares(v))
+            p.drawText(QRectF(area.right() + 6, y - fm.height() / 2, self.width() - area.right() - 6, fm.height()),
+                       Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, fmt_shares(v))
             v += step
         # the bars
         n = len(prices)
@@ -169,7 +169,8 @@ class HistogramPanel(QWidget):
 
         def button(text, tip, slot):
             b = QPushButton(text)
-            b.setFixedWidth(26)
+            b.setFixedWidth(28)
+            b.setStyleSheet("QPushButton { padding: 2px 0px; }")     # (the app's 12px padding: no room for it)
             b.setToolTip(tip)
             b.clicked.connect(slot)
             bar.addWidget(b)
