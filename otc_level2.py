@@ -446,6 +446,7 @@ class Level2Panel(QWidget):
         from otc_histogram import HistogramTable
         self.histogram = HistogramTable(self.bid_table.verticalHeader().defaultSectionSize())
         sides.addWidget(self.histogram)
+        self.histogram.collapsed_changed.connect(lambda _on: self.size_histogram())
         self.sides = sides
         root.addLayout(sides, 1)
         self.show_quote({})
@@ -465,6 +466,9 @@ class Level2Panel(QWidget):
         """The histogram: a third of the width as the Bid and Ask tables, but its Volume column a quarter narrower
         (HIST_VOLUME of it) - its selectors and Price column as they need."""
         h = self.histogram
+        if h.collapsed:         # folded: its » / « strip only
+            h.setFixedWidth(h.selectors.sizeHint().width())
+            return
         t = h.table
         fixed = (h.selectors.sizeHint().width() + max(t.columnWidth(0), 45) + t.verticalScrollBar().sizeHint().width()
                  + 2 * t.frameWidth())

@@ -72,7 +72,7 @@ from otc_update import Updater
 from otc_server_link import ServerLink, SharedData, set_link
 
 APP_NAME = "OTC Assistant"
-APP_VERSION = "2.7.356"
+APP_VERSION = "2.7.357"
 
 APP_DIR = Path(__file__).resolve().parent
 ORDER_LOG = APP_DIR / "order_log.txt"   # the Monitor tab's Order Log, kept between runs (this computer's)
@@ -1530,6 +1530,8 @@ class MainWindow(QMainWindow):
         self.bottom_tabs.setTabToolTip(TAB_NEWS, "The chart's ticker's news (the News Telegram Bot's channel, months of it)")
         self.bottom_tabs.setTabToolTip(TAB_ALERTS, "The chart's ticker's alerts (the chosen account's), by type")
         self.histogram = self.level2.histogram      # (the volume at each price: on Level II's right)
+        self.histogram.set_collapsed(self.settings.get("histogram_collapsed", False))
+        self.histogram.collapsed_changed.connect(self.on_histogram_folded)
         self.hist_loader = MinuteLoader(self.settings, APP_DIR / "schwab_token.json")     # (its own reader)
         self.hist_loader.done.connect(self.on_hist_minutes)
         self.ticker_alerts = TickerAlerts(lambda t: self.add_alert_for(t, "price", self.alert_quote(t).get("last")
@@ -2441,8 +2443,14 @@ class MainWindow(QMainWindow):
     def histogram_shown(self, new=False):
         """Level II shown, the histogram on its right (new: the window maybe still to show - the app starting;
         else shown now)."""
-        return (hasattr(self, "histogram") and self.bottom_tabs.currentIndex() == TAB_L2
+        return (hasattr(self, "histogram") and not self.histogram.collapsed and self.bottom_tabs.currentIndex() == TAB_L2
                 and self.level2_show.isChecked() and (new or self.bottom.isVisible() and self.isVisible()))
+
+    def on_histogram_folded(self, on):
+        self.settings["histogram_collapsed"] = on
+        save_settings(self.settings)
+        if not on:
+            self.refresh_histogram(new=True)
 
     def refresh_histogram(self, new=False):
         """Its ticker's minutes read again (every MINUTES_REFRESH seconds while shown; new: the tab opened or

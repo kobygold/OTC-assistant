@@ -11,7 +11,7 @@ each go to their own price (the stream has them)."""
 
 import math
 
-from PyQt6.QtCore import QRectF, Qt, QTimer
+from PyQt6.QtCore import QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont
 from PyQt6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QPushButton, QStyledItemDelegate,
                              QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
@@ -113,6 +113,7 @@ class PriceDelegate(QStyledItemDelegate):
 
 
 class HistogramTable(QWidget):
+    collapsed_changed = pyqtSignal(bool)      # folded (» / «): saved, Level II's tables wider
     """◀ the day ▶ and the price step - / + beside the table (Price | Volume, the shares written in it); set_rows() gives it the 1D
     chart's minutes of a ticker (all the days read: the newest shown at first), set_quote() the Bid / Ask / Last."""
 
@@ -148,6 +149,11 @@ class HistogramTable(QWidget):
             col.addWidget(lb)
             return lb
 
+        self.collapsed = False
+        self.fold_btn = button("»", "Fold the histogram (Level II's tables get its room)",
+                               lambda: self.set_collapsed(not self.collapsed, by_hand=True))
+        self.fold_btn.setStyleSheet("QPushButton { padding: 0px; font-weight: bold; font-size: 15px; }")
+        col.addSpacing(6)
         self.prev_btn = button("◀", "The day before", lambda: self.move_day(-1))
         self.day_label = label("The day shown")
         bold = QFont(self.day_label.font())
@@ -159,6 +165,8 @@ class HistogramTable(QWidget):
         self.step_label = label("The price step: each row's prices")
         self.less_btn = button("−", f"A smaller price step (by {STEP:.4f})", lambda: self.change_step(-1))
         col.addStretch(1)
+        self.folding = [w for w in (col.itemAt(k).widget() for k in range(col.count()))
+                        if w is not None and w is not self.fold_btn]       # (hidden when folded)
         lay.addWidget(bar)
         self.selectors = bar
 
@@ -185,6 +193,18 @@ class HistogramTable(QWidget):
             "record (as on the 1D chart).")
         lay.addWidget(t, 1)
         self.show_now()
+
+    def set_collapsed(self, on, by_hand=False):
+        """Folded: only the » / « button (a thin strip on Level II's right); open: the selectors and the table."""
+        self.collapsed = bool(on)
+        for w in self.folding + [self.table]:
+            w.setVisible(not self.collapsed)
+        self.fold_btn.setText("«" if self.collapsed else "»")
+        self.fold_btn.setFixedSize(18 if self.collapsed else 44, 20 if not self.collapsed else 60)    # (folded: a slim strip)
+        self.fold_btn.setToolTip("Open the histogram (the day's volume at each price)" if self.collapsed else
+                                 "Fold the histogram (Level II's tables get its room)")
+        if by_hand:
+            self.collapsed_changed.emit(self.collapsed)
 
     def set_rows(self, ticker, rows, message=""):
         """The ticker's minutes (the 1D chart's rows). A new ticker starts at its newest day; the same one keeps
