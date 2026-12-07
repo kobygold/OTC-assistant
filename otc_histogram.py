@@ -12,7 +12,7 @@ import math
 
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
-from PyQt6.QtWidgets import QApplication, QHBoxLayout, QLabel, QPushButton, QToolTip, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QApplication, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from otc_chart import (AXIS_TEXT, BG, CROSS, GRID, LABEL_BG, LABEL_TEXT, RECORDED, SNAP_PX, fmt_date, fmt_shares,
                        fmt_volume, nice_step)
@@ -167,28 +167,10 @@ class HistogramChart(QWidget):
         self.mouse = e.position()
         self.setCursor(Qt.CursorShape.CrossCursor)
         self.update()
-        prices = self._prices()
-        area = self._layout()
-        if not prices or not area.contains(e.position()):
-            QToolTip.hideText()
-            return
-        i = int((e.position().x() - area.left()) / (area.width() / len(prices)))
-        if not 0 <= i < len(prices):
-            return
-        price = prices[i]
-        schwab, rec = self.bars.get(price, (0.0, 0.0))
-        decimals = max(4, -int(math.floor(math.log10(self.step) + 1e-9)))
-        rng = (f"{price:.{decimals}f}" if self.step <= STEP + 1e-9
-               else f"{price:.{decimals}f} - {price + self.step - 10 ** -decimals:.{decimals}f}")
-        text = f"{rng}: {fmt_volume(schwab + rec)} shares"
-        if rec:
-            text += f"\n  Schwab's 1m history: {fmt_volume(schwab)}\n  our stream's record: {fmt_volume(rec)}"
-        QToolTip.showText(e.globalPosition().toPoint(), text, self)
 
     def leaveEvent(self, e):
         self.mouse = None
         self.update()
-        QToolTip.hideText()
 
 
 class HistogramPanel(QWidget):
