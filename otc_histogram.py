@@ -82,41 +82,44 @@ class HistogramTable(QWidget):
         self.ticker, self.rows, self.days, self.day = "", [], [], None
         self.step, self.bid, self.ask, self.last = STEP, None, None, None
         self.message, self.shown = "", None
-        lay = QVBoxLayout(self)
+        lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
+        # left of the table, one above the other: ◀ the day ▶, then + the price step - (the table: all the height)
         bar = QWidget()
         bar.setObjectName("l2bar")          # (the Level II bar's look)
         bar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        row = QHBoxLayout(bar)
-        row.setContentsMargins(2, 1, 2, 1)
-        row.setSpacing(2)
+        col = QVBoxLayout(bar)
+        col.setContentsMargins(2, 2, 2, 2)
+        col.setSpacing(2)
 
         def button(text, tip, slot):
             b = QPushButton(text)
-            b.setFixedWidth(22)
+            b.setFixedSize(44, 20)
             b.setStyleSheet("QPushButton { padding: 0px; }")     # (the app's 12px padding: no room for it)
             b.setToolTip(tip)
             b.clicked.connect(slot)
-            row.addWidget(b)
+            col.addWidget(b, 0, Qt.AlignmentFlag.AlignHCenter)
             return b
 
+        def label(tip):
+            lb = QLabel()
+            lb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lb.setToolTip(tip)
+            col.addWidget(lb)
+            return lb
+
         self.prev_btn = button("◀", "The day before", lambda: self.move_day(-1))
-        self.day_label = QLabel()
-        self.day_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.day_label = label("The day shown")
         bold = QFont(self.day_label.font())
         bold.setBold(True)
         self.day_label.setFont(bold)
-        self.day_label.setMinimumWidth(70)
-        row.addWidget(self.day_label)
         self.next_btn = button("▶", "The day after", lambda: self.move_day(1))
-        row.addStretch(1)
-        self.less_btn = button("−", f"A smaller price step (by {STEP:.4f})", lambda: self.change_step(-1))
-        self.step_label = QLabel()
-        self.step_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.step_label.setToolTip("The price step: each row's prices")
-        row.addWidget(self.step_label)
+        col.addSpacing(10)
         button("+", f"A larger price step (by {STEP:.4f})", lambda: self.change_step(1))
+        self.step_label = label("The price step: each row's prices")
+        self.less_btn = button("−", f"A smaller price step (by {STEP:.4f})", lambda: self.change_step(-1))
+        col.addStretch(1)
         lay.addWidget(bar)
 
         t = self.table = QTableWidget(0, 3)
@@ -142,9 +145,6 @@ class HistogramTable(QWidget):
             "its low to its high). Cyan: Schwab's 1m history; amber: the minutes it left out, from our stream's "
             "record (as on the 1D chart).")
         lay.addWidget(t, 1)
-        self.total = QLabel()
-        self.total.setObjectName("l2status")
-        lay.addWidget(self.total)
         self.show_now()
 
     def set_rows(self, ticker, rows, message=""):
@@ -181,15 +181,16 @@ class HistogramTable(QWidget):
         self.less_btn.setEnabled(self.step > STEP + 1e-9)
         self.step_label.setText(f"{self.step:.4f}")
         d = self.day
-        self.day_label.setText(f"{DAY_NAMES[d.weekday()]} {fmt_date(d)}" if d else "-")
+        self.day_label.setText(f"{DAY_NAMES[d.weekday()]}\n{fmt_date(d)}" if d else "-")
         bars = volume_at_prices(self.rows, d, self.step) if d else {}
         schwab = sum(v[0] for v in bars.values())
         rec = sum(v[1] for v in bars.values())
-        if bars:
-            self.total.setText(f"{fmt_volume(schwab + rec)} shares" + (f" ({fmt_volume(rec)} ours)" if rec else ""))
-        else:
-            self.total.setText(self.message or (f"Reading {self.ticker}'s 1-minute candles..." if self.ticker and not
-                                                self.rows else "No trades that day." if self.ticker else ""))
+        # (the day's total: the day's tooltip; no bars: why, in the table's place)
+        self.day_label.setToolTip(f"{fmt_volume(schwab + rec)} shares that day" + (
+            f" ({fmt_volume(rec)} from our stream's record)" if rec else "") if bars else "The day shown")
+        self.table.setToolTip("" if bars else self.message or (
+            f"Reading {self.ticker}'s 1-minute candles..." if self.ticker and not self.rows else
+            "No trades that day." if self.ticker else ""))
         self.fill(bars)
 
     def fill(self, bars):
