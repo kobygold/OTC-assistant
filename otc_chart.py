@@ -32,6 +32,7 @@ INFO_BOX = QColor("#3c3c3c")
 UP = QColor("#1fc41f")
 DOWN = QColor("#ff4b14")
 NEUTRAL = QColor("#2ad4e6")
+RECORDED = QColor("#ffb300")     # 1D: a minute made from our stream's record (not in Schwab's history)
 VOL_AVG = QColor("#f0a020")
 VOL_MEDIAN = QColor("#e000e0")
 DAY_DOLLAR = QColor("#4a6cff")
@@ -289,6 +290,8 @@ class CandleChart(DrawingsMixin, QWidget):
         self.l = [r[3] for r in rows]
         self.c = [r[4] for r in rows]
         self.v = [r[5] or 0.0 for r in rows]
+        # 1D: the minutes Schwab's history left out, made from our stream's record (otc_intraday) - marked
+        self.recorded = [bool(r[8]) if self.intraday and len(r) > 8 else False for r in rows]
         self.vol_avg = sma(self.v, self.avg_period)
         self.vol_median = rolling_median(self.v, self.avg_period)
         # VWAP x volume, as thinkorswim's DayVolDollar; rows without a VWAP column use the close
@@ -642,6 +645,7 @@ class CandleChart(DrawingsMixin, QWidget):
                 flat = self.h[i] == self.l[i]
                 ytop, height = min(y1, y2), max(abs(y2 - y1), 2.0 if flat else 1.0)
                 p.fillRect(QRectF(x - body_w / 2, ytop - (1 if flat else 0), body_w, height), color)
+        self._draw_recorded(p, price, py, i0, i1, body_w if candles else None)
         if clean:
             if self.show_expirations:
                 self._draw_expirations(p, price)
@@ -1080,6 +1084,29 @@ class CandleChart(DrawingsMixin, QWidget):
         f.setBold(False)
         p.setFont(f)
 
+    def _draw_recorded(self, p, price, py, i0, i1, body_w):
+        """The 1D minutes made from our stream's record (not in Schwab's history): a dashed amber frame around the
+        candle and a small amber diamond above it."""
+        marked = [i for i in range(i0, i1 + 1) if i < len(self.recorded) and self.recorded[i]]
+        if not marked:
+            return
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        for i in marked:
+            x = self._x(i, price)
+            top, bot = py(self.h[i]), py(self.l[i])
+            if body_w is not None:
+                half = max(body_w / 2 + 2, 3.0)
+                pen = QPen(RECORDED, 1, Qt.PenStyle.DashLine)
+                p.setPen(pen)
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawRect(QRectF(x - half, top - 3, half * 2, bot - top + 6))
+            y = top - 9
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(RECORDED)
+            p.drawPolygon(QPolygonF([QPointF(x, y - 4), QPointF(x + 4, y), QPointF(x, y + 4), QPointF(x - 4, y)]))
+        p.restore()
+
     def _color(self, i):
         if self.c[i] > self.o[i]:
             return UP
@@ -1132,6 +1159,8 @@ class CandleChart(DrawingsMixin, QWidget):
             (f"C: {fmt_chart_price(self.c[i])}", self._color(i), False),
             (f"R: {fmt_chart_price(self.h[i] - self.l[i])}", INFO_TEXT, False),
         ]
+        if self.intraday and i < len(self.recorded) and self.recorded[i]:
+            items.append(("Our stream's record - not in Schwab's 1m history", RECORDED, True))
         if i > 0 and self.c[i - 1]:
             chg = (self.c[i] / self.c[i - 1] - 1) * 100
             items.append((f"{chg:+.2f}%", UP if chg > 0 else DOWN if chg < 0 else INFO_TEXT, False))
