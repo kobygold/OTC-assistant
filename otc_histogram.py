@@ -153,7 +153,7 @@ class HistogramTable(QWidget):
         self.fold_btn = button("»", "Fold the histogram (Level II's tables get its room)",
                                lambda: self.set_collapsed(not self.collapsed, by_hand=True))
         self.fold_btn.setStyleSheet("QPushButton { padding: 0px; font-weight: bold; font-size: 15px; }")
-        col.addSpacing(6)
+        col.addSpacing(24)      # (the day and step selectors: lower, apart from the fold button)
         self.prev_btn = button("◀", "The day before", lambda: self.move_day(-1))
         self.day_label = label("The day shown")
         bold = QFont(self.day_label.font())
