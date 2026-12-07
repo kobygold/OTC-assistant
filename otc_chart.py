@@ -4,7 +4,7 @@ candles, volume pane with a 50-day volume average, info bar, crosshair with axis
 labels, Hi/Lo markers, monthly expiration lines and a last-price tag. Mouse wheel
 zooms, dragging pans, double-click resets the view. As in thinkorswim, dragging a ruler zooms
 that axis around the point grabbed: the price or volume ruler up = in, down = out; the time
-ruler left = in, right = out. A price axis zoomed or panned by hand stays so (no auto-fit) until another
+ruler left = in, right = out; with Ctrl, the price and time rulers pan instead. A price axis zoomed or panned by hand stays so (no auto-fit) until another
 range or ticker is shown. Double-click a ruler for auto.
 The 1D view shows 1-minute candles instead (set_intraday): only minutes with trades, side by
 side, in Israel time, with a dashed line where a trading day starts.
@@ -1723,7 +1723,8 @@ class CandleChart(DrawingsMixin, QWidget):
 
     def _drag_ruler(self, pos):
         """Zooms the dragged ruler's axis around the point where it was grabbed; the price ruler
-        dragged with Ctrl pans it instead (the prices move with the mouse, the zoom stays)."""
+        dragged with Ctrl pans it instead (the prices move with the mouse, the zoom stays), and the time
+        ruler too (the bars move with the mouse)."""
         axis, start, state, pan = self.ruler
         price, vol = self._layout()
         if axis == "price" and pan:
@@ -1738,6 +1739,9 @@ class CandleChart(DrawingsMixin, QWidget):
             span = (hi0 - lo0) / math.exp((start.y() - pos.y()) / RULER_ZOOM_PX)  # up: smaller span, zoomed in
             lo = grabbed - (grabbed - lo0) / (hi0 - lo0) * span
             self.y_zoom = (lo, lo + span)
+        elif axis == "time" and pan:
+            first0, count0 = state
+            self.first = self._clamp_first(first0 - (pos.x() - start.x()) / (price.width() / count0))
         elif axis == "volume":
             self.v_zoom = state / math.exp((start.y() - pos.y()) / RULER_ZOOM_PX)    # the bars stand on zero
         else:
@@ -1773,7 +1777,7 @@ class CandleChart(DrawingsMixin, QWidget):
                             or self._alert_tag_at(e.position()) else
                             Qt.CursorShape.PointingHandCursor if self._on_title(e.position())
                             or self._legend_at(e.position()) else
-                            Qt.CursorShape.OpenHandCursor if self._ruler_at(e.position()) == "price"
+                            Qt.CursorShape.OpenHandCursor if self._ruler_at(e.position()) in ("price", "time")
                             and e.modifiers() & Qt.KeyboardModifier.ControlModifier else     # Ctrl: pans it
                             self._ruler_cursor(self._ruler_at(e.position()))))
         if self.measure is not None and not e.modifiers() & Qt.KeyboardModifier.ShiftModifier:
@@ -1824,7 +1828,7 @@ class CandleChart(DrawingsMixin, QWidget):
         axis = self._ruler_at(e.position())
         if axis:
             state = {"price": self._scale, "volume": self._vmax, "time": (self.first, self.count)}[axis]
-            pan = axis == "price" and bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier)
+            pan = axis in ("price", "time") and bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier)
             self.ruler = (axis, e.position(), state, pan)
             self.setCursor(Qt.CursorShape.ClosedHandCursor if pan else self._ruler_cursor(axis))
             return
