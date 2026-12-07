@@ -1212,7 +1212,8 @@ class CandleChart(DrawingsMixin, QWidget):
             (f"AvgDollar ({self.avg_period})", VOL_AVG, False),
             (fmt_volume(self.dollar_avg[i]), VOL_AVG, False),
             ("DayVolDollar", DAY_DOLLAR, False),
-            (fmt_volume(self.day_dollar[i]), DAY_DOLLAR, False),
+            (f"{self.day_dollar[i]:.2f}" if 0 < self.day_dollar[i] < 2 else fmt_volume(self.day_dollar[i]),
+             DAY_DOLLAR, False),        # (under $2: its cents, 0.89)
         ]
         for r, pairs in enumerate(self._vol_header_rows()):
             self._boxes(p, vol.left() + 3, vol.top() + 3 + r * (VOL_HEADER_H - 3), VOL_HEADER_H - 6,
