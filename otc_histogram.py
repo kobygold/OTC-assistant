@@ -25,6 +25,7 @@ ASK_ROW = QColor("#4a1014")     # the current Ask's row
 BID_TEXT, ASK_TEXT = "#4cff6a", "#ff6b78"
 MAX_ROWS = 3000
 BAR = Qt.ItemDataRole.UserRole      # the Volume cell's (Schwab's share of the widest row, the recorded share)
+BOTH = Qt.ItemDataRole.UserRole + 1     # the Price cell's: the Bid and the Ask in its step (its text in 2 colors)
 
 DAY_NAMES = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
@@ -85,6 +86,30 @@ class BarDelegate(QStyledItemDelegate):
                 p.setPen(QColor("#000000"))
                 p.drawText(box, align, text)
             p.restore()
+
+
+class PriceDelegate(QStyledItemDelegate):
+    """The Price column: as any cell, but the Bid's and Ask's step (both in one) has "◀Bid" green and "Ask" red
+    after its price, as their own cells have them."""
+
+    def paint(self, p, option, index):
+        if not index.data(BOTH):
+            super().paint(p, option, index)
+            return
+        bg = index.data(Qt.ItemDataRole.BackgroundRole)
+        if bg is not None:
+            p.fillRect(option.rect, bg)
+        price = index.data(Qt.ItemDataRole.DisplayRole).split(" ")[0]
+        fm = option.fontMetrics
+        x = option.rect.left() + 4
+        p.save()
+        p.setFont(option.font)
+        for text, color in ((price + " ◀", "#ffffff"), ("Bid", BID_TEXT), ("/", "#d8d8d8"), ("Ask", ASK_TEXT)):
+            p.setPen(QColor(color))
+            r = QRectF(x, option.rect.top(), fm.horizontalAdvance(text) + 1, option.rect.height())
+            p.drawText(r, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
+            x += fm.horizontalAdvance(text)
+        p.restore()
 
 
 class HistogramTable(QWidget):
@@ -151,6 +176,7 @@ class HistogramTable(QWidget):
         hdr.setHighlightSections(False)
         hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        t.setItemDelegateForColumn(0, PriceDelegate(t))
         t.setItemDelegateForColumn(1, BarDelegate(t))
         t.horizontalHeaderItem(0).setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         t.horizontalHeaderItem(1).setToolTip(
@@ -252,6 +278,7 @@ class HistogramTable(QWidget):
                 item.setToolTip((f"{side} now" + (" (the last price's step too)" if price == last else "")
                                  if side else "The last price" if price == last else "") if c == 0 else "")
             t.item(r, 1).setData(BAR, (sch / top, rc / top))
+            t.item(r, 0).setData(BOTH, len(names) > 1)
         t.setUpdatesEnabled(True)
         if first and bars:      # a new ticker / day / step (its bars come): the Bid-Ask (else the most traded) in
             self.shown = (self.ticker, self.day, self.step)     # the middle
