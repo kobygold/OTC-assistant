@@ -1,25 +1,31 @@
-"""The Histogram tab under the chart: a day's volume at each price of the chart's ticker - a bar for each price
-step (0.0001 at first; - / + change it by 0.0001), the bar's height the shares traded at it that day. ◀ / ▶ go to
-the day before / after (the last days of 1-minute candles read).
+"""The volume histogram, on the right of the Level II panel: a day's volume at each price of the ticker, as a
+table - a row for each price step (0.0001 at first; - / + change it by 0.0001), highest price on top, as Level II's
+rows; a bar in each row the shares traded at it that day. The current Bid's and Ask's rows marked (green / red), the
+last price's too. ◀ / ▶ go to the day before / after (the last days of 1-minute candles read).
 
 The volume comes from the 1-minute candles of the 1D chart: Schwab's, with the minutes its history left out added
-from our stream's record (otc_intraday.fill_from_record) - those drawn in amber over Schwab's (cyan). A minute's
+from our stream's record (otc_intraday.fill_from_record) - those drawn in amber after Schwab's (cyan). A minute's
 volume goes to its price; a minute that traded at several prices (low < high) spreads it evenly over the steps
 from its low to its high (which of them traded how much the candle doesn't tell) - but a recorded minute's trades
 each go to their own price (the stream has them)."""
 
 import math
 
-from PyQt6.QtCore import QPointF, QRectF, Qt
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
-from PyQt6.QtWidgets import QApplication, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtCore import QRectF, Qt, QTimer
+from PyQt6.QtGui import QColor, QFont
+from PyQt6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QPushButton, QStyledItemDelegate,
+                             QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from otc_chart import (AXIS_TEXT, BG, CROSS, GRID, LABEL_BG, LABEL_TEXT, RECORDED, SNAP_PX, fmt_date, fmt_shares,
-                       fmt_volume, nice_step)
+from otc_chart import RECORDED, fmt_date, fmt_volume
 
 STEP = 0.0001               # the price step to start with, and what - / + change it by
 SCHWAB = QColor("#2ad4e6")  # Schwab's 1-minute history's volume
-LAST = QColor("#ffffff")    # the last price's mark
+BID_ROW = QColor("#0f3d1a")     # the current Bid's row
+ASK_ROW = QColor("#4a1014")     # the current Ask's row
+BID_TEXT, ASK_TEXT = "#4cff6a", "#ff6b78"
+MAX_ROWS = 3000
+BAR = Qt.ItemDataRole.UserRole      # the Volume cell's (Schwab's share of the widest row, the recorded share)
+
 DAY_NAMES = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
 
@@ -48,184 +54,97 @@ def volume_at_prices(rows, day, step):
     return out
 
 
-class HistogramChart(QWidget):
-    """The bars: x the price (the step's low end), y the shares; Schwab's cyan, ours (the stream's) amber on top."""
-
-    def __init__(self):
-        super().__init__()
-        self.setMouseTracking(True)
-        self.bars, self.step, self.last = {}, STEP, None
-        self.message = ""
-        self.mouse = None       # the crosshair's point (the main chart's: on the bar under it, its top when near)
-
-    def set_bars(self, bars, step, last=None, message=""):
-        self.bars, self.step, self.last, self.message = bars, step, last, message
-        self.update()
-
-    def _layout(self):
-        f = QFontMetrics(self.font())
-        right = f.horizontalAdvance("999.9M") + 12        # the volume axis on the right, as the main chart's
-        return QRectF(8, 8, max(self.width() - right - 8, 10), max(self.height() - 8 - f.height() - 10, 10))
-
-    def _prices(self):
-        """Every step from the lowest price traded to the highest (the steps with no volume too: the gaps show)."""
-        if not self.bars:
-            return []
-        lo, hi = min(self.bars), max(self.bars)
-        n = int(round((hi - lo) / self.step)) + 1
-        return [round(lo + k * self.step, 6) for k in range(min(n, 5000))]
-
-    def paintEvent(self, e):
-        p = QPainter(self)
-        p.fillRect(self.rect(), BG)
-        prices = self._prices()
-        if not prices:
-            p.setPen(AXIS_TEXT)
-            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.message or "No trades that day.")
-            return
-        area = self._layout()
-        top = max(sum(v) for v in self.bars.values()) or 1.0
-        fm = QFontMetrics(self.font())
-        # the volume grid and axis
-        step = nice_step(top, 4)
-        p.setPen(AXIS_TEXT)
-        v = 0.0
-        while v <= top * 1.0001:
-            y = area.bottom() - v / top * area.height()
-            p.setPen(QPen(GRID, 1))
-            p.drawLine(QPointF(area.left(), y), QPointF(area.right(), y))
-            p.setPen(AXIS_TEXT)
-            p.drawText(QRectF(area.right() + 6, y - fm.height() / 2, self.width() - area.right() - 6, fm.height()),
-                       Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, fmt_shares(v))
-            v += step
-        # the bars
-        n = len(prices)
-        slot = area.width() / n
-        bw = max(slot * 0.8, 1.0)
-        decimals = max(4, -int(math.floor(math.log10(self.step) + 1e-9)))
-        for i, price in enumerate(prices):
-            schwab, rec = self.bars.get(price, (0.0, 0.0))
-            x = area.left() + i * slot + (slot - bw) / 2
-            h1 = schwab / top * area.height()
-            h2 = rec / top * area.height()
-            if h1:
-                p.fillRect(QRectF(x, area.bottom() - h1, bw, h1), SCHWAB)
-            if h2:
-                p.fillRect(QRectF(x, area.bottom() - h1 - h2, bw, h2), RECORDED)
-        # the last price: a white triangle under its step
-        if self.last is not None:
-            b = bucket(self.last, self.step)
-            if prices[0] <= b <= prices[-1]:
-                x = area.left() + (round((b - prices[0]) / self.step) + 0.5) * slot
-                p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(LAST)
-                y = area.bottom() + 1
-                p.drawPolygon([QPointF(x, y), QPointF(x - 4, y + 6), QPointF(x + 4, y + 6)])
-                p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-        # the price labels: as many as fit
-        p.setPen(AXIS_TEXT)
-        label_w = fm.horizontalAdvance(f"{prices[-1]:.{decimals}f}") + 12
-        every = max(1, math.ceil(label_w / slot))
-        for i in range(0, n, every):
-            x = area.left() + (i + 0.5) * slot
-            p.drawText(QRectF(x - label_w / 2, area.bottom() + 6, label_w, fm.height()),
-                       Qt.AlignmentFlag.AlignCenter, f"{prices[i]:.{decimals}f}")
-        self._draw_crosshair(p, area, prices, top, slot)        # (over the labels)
-
-    def _draw_crosshair(self, p, area, prices, top, slot):
-        """As the main chart's: the vertical line on the bar's middle under the mouse, the horizontal one at the
-        mouse - on the bar's top when it's SNAP_PX close (not with Ctrl held) -, their values tagged on the axes."""
-        if self.mouse is None or not area.contains(self.mouse):
-            return
-        i = min(max(int((self.mouse.x() - area.left()) / slot), 0), len(prices) - 1)
-        cx = area.left() + (i + 0.5) * slot
-        y = self.mouse.y()
-        total = sum(self.bars.get(prices[i], (0.0, 0.0)))
-        bar_y = area.bottom() - total / top * area.height()
-        free = bool(QApplication.keyboardModifiers() & Qt.KeyboardModifier.ControlModifier)
-        if total and not free and abs(y - bar_y) <= SNAP_PX:
-            y = bar_y
-        value = total if y == bar_y and total else max((area.bottom() - y) / area.height() * top, 0.0)
-        p.setPen(QPen(CROSS, 1))
-        p.drawLine(QPointF(cx, area.top()), QPointF(cx, area.bottom()))
-        p.drawLine(QPointF(area.left(), y), QPointF(area.right(), y))
-        fm = QFontMetrics(p.font())
-        decimals = max(4, -int(math.floor(math.log10(self.step) + 1e-9)))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(LABEL_BG)
-        for text, r in ((fmt_volume(value), None), (f"{prices[i]:.{decimals}f}", "x")):
-            w = fm.horizontalAdvance(text) + 10
-            rect = (QRectF(cx - w / 2, area.bottom() + 4, w, fm.height() + 3) if r else
-                    QRectF(area.right() + 2, y - (fm.height() + 3) / 2, w, fm.height() + 3))
-            p.setPen(Qt.PenStyle.NoPen)
-            p.drawRoundedRect(rect, 3, 3)
-            p.setPen(LABEL_TEXT)
-            p.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
-
-    def mouseMoveEvent(self, e):
-        self.mouse = e.position()
-        self.setCursor(Qt.CursorShape.CrossCursor)
-        self.update()
-
-    def leaveEvent(self, e):
-        self.mouse = None
-        self.update()
 
 
-class HistogramPanel(QWidget):
-    """The tab: ◀ the day ▶, the price step - / +, the day's total, and the bars. set_rows() gives it the 1D
-    chart's minutes of a ticker (all the days read: the newest shown at first)."""
+class BarDelegate(QStyledItemDelegate):
+    """The Volume column: a bar from the left - Schwab's (cyan), then the recorded (amber) - its length the row's
+    shares against the day's most at one price."""
 
-    def __init__(self):
+    def paint(self, p, option, index):
+        bg = index.data(Qt.ItemDataRole.BackgroundRole)
+        if bg is not None:
+            p.fillRect(option.rect, bg)
+        schwab, rec = index.data(BAR) or (0.0, 0.0)
+        r = QRectF(option.rect).adjusted(2, 2, -2, -2)
+        w1, w2 = r.width() * schwab, r.width() * rec
+        if w1:
+            p.fillRect(QRectF(r.left(), r.top(), max(w1, 1.0), r.height()), SCHWAB)
+        if w2:
+            p.fillRect(QRectF(r.left() + w1, r.top(), max(w2, 1.0), r.height()), RECORDED)
+
+
+class HistogramTable(QWidget):
+    """◀ the day ▶ and the price step - / + over the table (Price | Volume | Shares); set_rows() gives it the 1D
+    chart's minutes of a ticker (all the days read: the newest shown at first), set_quote() the Bid / Ask / Last."""
+
+    def __init__(self, row_height=None):
         super().__init__()
         self.ticker, self.rows, self.days, self.day = "", [], [], None
-        self.step, self.last = STEP, None
+        self.step, self.bid, self.ask, self.last = STEP, None, None, None
+        self.message, self.shown = "", None
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(4, 2, 4, 2)
-        lay.setSpacing(2)
-        bar = QHBoxLayout()
-        bar.setSpacing(4)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        bar = QWidget()
+        bar.setObjectName("l2bar")          # (the Level II bar's look)
+        bar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(2, 1, 2, 1)
+        row.setSpacing(2)
 
         def button(text, tip, slot):
             b = QPushButton(text)
-            b.setFixedWidth(28)
-            b.setStyleSheet("QPushButton { padding: 2px 0px; }")     # (the app's 12px padding: no room for it)
+            b.setFixedWidth(22)
+            b.setStyleSheet("QPushButton { padding: 0px; }")     # (the app's 12px padding: no room for it)
             b.setToolTip(tip)
             b.clicked.connect(slot)
-            bar.addWidget(b)
+            row.addWidget(b)
             return b
 
         self.prev_btn = button("◀", "The day before", lambda: self.move_day(-1))
         self.day_label = QLabel()
-        self.day_label.setMinimumWidth(90)
         self.day_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         bold = QFont(self.day_label.font())
         bold.setBold(True)
         self.day_label.setFont(bold)
-        bar.addWidget(self.day_label)
+        self.day_label.setMinimumWidth(70)
+        row.addWidget(self.day_label)
         self.next_btn = button("▶", "The day after", lambda: self.move_day(1))
-        bar.addSpacing(16)
-        bar.addWidget(QLabel("Price step:"))
+        row.addStretch(1)
         self.less_btn = button("−", f"A smaller price step (by {STEP:.4f})", lambda: self.change_step(-1))
         self.step_label = QLabel()
-        self.step_label.setMinimumWidth(50)
         self.step_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        bar.addWidget(self.step_label)
+        self.step_label.setToolTip("The price step: each row's prices")
+        row.addWidget(self.step_label)
         button("+", f"A larger price step (by {STEP:.4f})", lambda: self.change_step(1))
-        bar.addSpacing(16)
+        lay.addWidget(bar)
+
+        t = self.table = QTableWidget(0, 3)
+        t.setHorizontalHeaderLabels(["Price", "Volume", "Shares"])
+        t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        t.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        t.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        rows = t.verticalHeader()
+        rows.setVisible(False)
+        rows.setMinimumSectionSize(1)
+        rows.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        rows.setDefaultSectionSize(row_height or t.fontMetrics().height() + 4)     # (Level II's rows)
+        hdr = t.horizontalHeader()
+        hdr.setHighlightSections(False)
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        t.setItemDelegateForColumn(1, BarDelegate(t))
+        for col, align in ((0, Qt.AlignmentFlag.AlignLeft), (2, Qt.AlignmentFlag.AlignRight)):
+            t.horizontalHeaderItem(col).setTextAlignment(align | Qt.AlignmentFlag.AlignVCenter)
+        t.horizontalHeaderItem(1).setToolTip(
+            "Each 1-minute candle's volume at its price (a minute that traded at several prices: spread evenly from "
+            "its low to its high). Cyan: Schwab's 1m history; amber: the minutes it left out, from our stream's "
+            "record (as on the 1D chart).")
+        lay.addWidget(t, 1)
         self.total = QLabel()
-        bar.addWidget(self.total)
-        bar.addStretch(1)
-        legend = QLabel(f'<span style="color:{SCHWAB.name()}">■</span> Schwab\'s 1m history &nbsp; '
-                        f'<span style="color:{RECORDED.name()}">■</span> our stream\'s record')
-        legend.setToolTip("Each 1-minute candle's volume at its price (a minute that traded at several prices: "
-                          "spread evenly from its low to its high). Amber: the minutes Schwab's history left out, "
-                          "from our stream's record (as on the 1D chart). The white mark: the last price.")
-        bar.addWidget(legend)
-        lay.addLayout(bar)
-        self.chart = HistogramChart()
-        lay.addWidget(self.chart, 1)
+        self.total.setObjectName("l2status")
+        lay.addWidget(self.total)
         self.show_now()
 
     def set_rows(self, ticker, rows, message=""):
@@ -239,9 +158,10 @@ class HistogramPanel(QWidget):
         self.message = message
         self.show_now()
 
-    def set_last(self, price):
-        if price != self.last:
-            self.last = price
+    def set_quote(self, bid, ask, last):
+        """The current Bid / Ask / Last (Level II's quote): their rows marked."""
+        if (bid, ask, last) != (self.bid, self.ask, self.last):
+            self.bid, self.ask, self.last = bid, ask, last
             self.show_now()
 
     def move_day(self, by):
@@ -265,10 +185,62 @@ class HistogramPanel(QWidget):
         bars = volume_at_prices(self.rows, d, self.step) if d else {}
         schwab = sum(v[0] for v in bars.values())
         rec = sum(v[1] for v in bars.values())
-        self.total.setText(f"{self.ticker}  {fmt_volume(schwab + rec)} shares"
-                           + (f" ({fmt_volume(rec)} from our record)" if rec else "") if bars else "")
-        last = self.last if d is not None and d == (self.days[-1] if self.days else None) else None
-        self.chart.set_bars(bars, self.step, last,
-                            getattr(self, "message", "") or (f"Reading {self.ticker}'s 1-minute candles..."
-                                                             if self.ticker and not self.rows else
-                                                             "Open a ticker on the chart." if not self.ticker else ""))
+        if bars:
+            self.total.setText(f"{fmt_volume(schwab + rec)} shares" + (f" ({fmt_volume(rec)} ours)" if rec else ""))
+        else:
+            self.total.setText(self.message or (f"Reading {self.ticker}'s 1-minute candles..." if self.ticker and not
+                                                self.rows else "No trades that day." if self.ticker else ""))
+        self.fill(bars)
+
+    def fill(self, bars):
+        """The rows: every step from the lowest price traded (or the Bid) to the highest (or the Ask), the highest
+        on top; the Bid's and Ask's rows marked (today's only: they're now)."""
+        t = self.table
+        today = bool(self.days) and self.day == self.days[-1]
+        marks = {}
+        if today:
+            for price, name in ((self.bid, "bid"), (self.ask, "ask")):
+                if price:
+                    marks.setdefault(bucket(price, self.step), []).append(name)
+        prices = set(bars) | set(marks)
+        if not prices:
+            t.setRowCount(0)
+            return
+        lo, hi = min(prices), max(prices)
+        n = min(int(round((hi - lo) / self.step)) + 1, MAX_ROWS)
+        steps = [round(hi - k * self.step, 6) for k in range(n)]
+        top = max((sum(v) for v in bars.values()), default=0.0) or 1.0
+        last = bucket(self.last, self.step) if today and self.last else None
+        decimals = max(4, -int(math.floor(math.log10(self.step) + 1e-9)))
+        first = (self.ticker, self.day, self.step) != self.shown
+        t.setUpdatesEnabled(False)
+        t.setRowCount(n)
+        for r, price in enumerate(steps):
+            sch, rc = bars.get(price, (0.0, 0.0))
+            names = marks.get(price, [])
+            bg = (BID_ROW if names == ["bid"] else ASK_ROW if names == ["ask"] else
+                  QColor("#3a3410") if names else None)     # (Bid and Ask in one step: both)
+            label = f"{price:.{decimals}f}" + (" ◀" if price == last else "")
+            cells = (label, "", fmt_volume(sch + rc) if sch + rc else "")
+            for c, text in enumerate(cells):
+                item = t.item(r, c)
+                if item is None:
+                    item = QTableWidgetItem()
+                    t.setItem(r, c, item)
+                item.setText(text)
+                item.setTextAlignment((Qt.AlignmentFlag.AlignRight if c == 2 else Qt.AlignmentFlag.AlignLeft)
+                                      | Qt.AlignmentFlag.AlignVCenter)
+                item.setBackground(bg if bg is not None else QColor(0, 0, 0, 0))
+                item.setForeground(QColor(BID_TEXT if names == ["bid"] else ASK_TEXT if names == ["ask"] else
+                                          "#ffffff" if price == last else "#d8d8d8") if c != 2 or names else
+                                   QColor("#d8d8d8"))
+                item.setToolTip(("Bid" if names == ["bid"] else "Ask" if names == ["ask"] else "Bid and Ask")
+                                + " now" if names else ("The last price" if price == last else ""))
+            t.item(r, 1).setData(BAR, (sch / top, rc / top))
+        t.setUpdatesEnabled(True)
+        if first and bars:      # a new ticker / day / step (its bars come): the Bid-Ask (else the most traded) in
+            self.shown = (self.ticker, self.day, self.step)     # the middle
+            at = (sum(marks) / len(marks) if marks else max(bars, key=lambda k: sum(bars[k])))
+            row = min(range(len(steps)), key=lambda k: abs(steps[k] - at))
+            QTimer.singleShot(0, lambda: row < t.rowCount() and t.scrollToItem(
+                t.item(row, 0), QAbstractItemView.ScrollHint.PositionAtCenter))     # (once laid out)

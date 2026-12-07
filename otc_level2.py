@@ -441,6 +441,10 @@ class Level2Panel(QWidget):
         self.ask_table = self._table(["", "Ex", "Ask", "AS"], sign_col=True)
         sides.addWidget(self.bid_table)
         sides.addWidget(self.ask_table)
+        # on the right: the day's volume at each price (otc_histogram), its rows Level II's height
+        from otc_histogram import HistogramTable
+        self.histogram = HistogramTable(self.bid_table.verticalHeader().defaultSectionSize())
+        sides.addWidget(self.histogram)
         root.addLayout(sides, 1)
         self.show_quote({})
         self.hold_timer = QTimer(self)
@@ -773,6 +777,8 @@ class Level2Panel(QWidget):
             c[key].setText(f"{side.title()}: <span style='color:{tone(side + '_PRICE')}'>{tos_price(price)}</span> x "
                            f"<span style='color:{tone(side + '_SIZE')}'>{size}</span>" if price is not None else "")
         self.prev_quote = {f: q[f] for f in ("BID_PRICE", "BID_SIZE", "ASK_PRICE", "ASK_SIZE") if f in q}
+        if hasattr(self, "histogram"):      # (its Bid / Ask / Last rows marked)
+            self.histogram.set_quote(q.get("BID_PRICE"), q.get("ASK_PRICE"), q.get("LAST_PRICE"))
         for key, lb in c.items():
             lb.setVisible(bool(lb.text()))
             self.dividers[key].setVisible(bool(lb.text()))
