@@ -12,9 +12,10 @@ import math
 
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QToolTip, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QApplication, QHBoxLayout, QLabel, QPushButton, QToolTip, QVBoxLayout, QWidget
 
-from otc_chart import AXIS_TEXT, BG, GRID, RECORDED, fmt_date, fmt_shares, fmt_volume, nice_step
+from otc_chart import (AXIS_TEXT, BG, CROSS, GRID, LABEL_BG, LABEL_TEXT, RECORDED, SNAP_PX, fmt_date, fmt_shares,
+                       fmt_volume, nice_step)
 
 STEP = 0.0001               # the price step to start with, and what - / + change it by
 SCHWAB = QColor("#2ad4e6")  # Schwab's 1-minute history's volume
@@ -55,6 +56,7 @@ class HistogramChart(QWidget):
         self.setMouseTracking(True)
         self.bars, self.step, self.last = {}, STEP, None
         self.message = ""
+        self.mouse = None       # the crosshair's point (the main chart's: on the bar under it, its top when near)
 
     def set_bars(self, bars, step, last=None, message=""):
         self.bars, self.step, self.last, self.message = bars, step, last, message
@@ -129,8 +131,42 @@ class HistogramChart(QWidget):
             x = area.left() + (i + 0.5) * slot
             p.drawText(QRectF(x - label_w / 2, area.bottom() + 6, label_w, fm.height()),
                        Qt.AlignmentFlag.AlignCenter, f"{prices[i]:.{decimals}f}")
+        self._draw_crosshair(p, area, prices, top, slot)        # (over the labels)
+
+    def _draw_crosshair(self, p, area, prices, top, slot):
+        """As the main chart's: the vertical line on the bar's middle under the mouse, the horizontal one at the
+        mouse - on the bar's top when it's SNAP_PX close (not with Ctrl held) -, their values tagged on the axes."""
+        if self.mouse is None or not area.contains(self.mouse):
+            return
+        i = min(max(int((self.mouse.x() - area.left()) / slot), 0), len(prices) - 1)
+        cx = area.left() + (i + 0.5) * slot
+        y = self.mouse.y()
+        total = sum(self.bars.get(prices[i], (0.0, 0.0)))
+        bar_y = area.bottom() - total / top * area.height()
+        free = bool(QApplication.keyboardModifiers() & Qt.KeyboardModifier.ControlModifier)
+        if total and not free and abs(y - bar_y) <= SNAP_PX:
+            y = bar_y
+        value = total if y == bar_y and total else max((area.bottom() - y) / area.height() * top, 0.0)
+        p.setPen(QPen(CROSS, 1))
+        p.drawLine(QPointF(cx, area.top()), QPointF(cx, area.bottom()))
+        p.drawLine(QPointF(area.left(), y), QPointF(area.right(), y))
+        fm = QFontMetrics(p.font())
+        decimals = max(4, -int(math.floor(math.log10(self.step) + 1e-9)))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(LABEL_BG)
+        for text, r in ((fmt_volume(value), None), (f"{prices[i]:.{decimals}f}", "x")):
+            w = fm.horizontalAdvance(text) + 10
+            rect = (QRectF(cx - w / 2, area.bottom() + 4, w, fm.height() + 3) if r else
+                    QRectF(area.right() + 2, y - (fm.height() + 3) / 2, w, fm.height() + 3))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.drawRoundedRect(rect, 3, 3)
+            p.setPen(LABEL_TEXT)
+            p.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
 
     def mouseMoveEvent(self, e):
+        self.mouse = e.position()
+        self.setCursor(Qt.CursorShape.CrossCursor)
+        self.update()
         prices = self._prices()
         area = self._layout()
         if not prices or not area.contains(e.position()):
@@ -150,6 +186,8 @@ class HistogramChart(QWidget):
         QToolTip.showText(e.globalPosition().toPoint(), text, self)
 
     def leaveEvent(self, e):
+        self.mouse = None
+        self.update()
         QToolTip.hideText()
 
 
