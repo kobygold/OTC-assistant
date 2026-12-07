@@ -221,7 +221,9 @@ class HistogramTable(QWidget):
             names = marks.get(price, [])
             bg = (BID_ROW if names == ["bid"] else ASK_ROW if names == ["ask"] else
                   QColor("#3a3410") if names else None)     # (Bid and Ask in one step: both)
-            label = f"{price:.{decimals}f}" + (" ◀" if price == last else "")
+            # the Bid's / Ask's price cell (only it) green / red, "◀Bid" / "◀Ask" after the price; the last price's ◀
+            side = {("bid",): "Bid", ("ask",): "Ask"}.get(tuple(names), "Bid/Ask" if names else "")
+            label = f"{price:.{decimals}f}" + (f" ◀{side}" if side else " ◀" if price == last else "")
             cells = (label, "", fmt_volume(sch + rc) if sch + rc else "")
             for c, text in enumerate(cells):
                 item = t.item(r, c)
@@ -231,12 +233,12 @@ class HistogramTable(QWidget):
                 item.setText(text)
                 item.setTextAlignment((Qt.AlignmentFlag.AlignRight if c == 2 else Qt.AlignmentFlag.AlignLeft)
                                       | Qt.AlignmentFlag.AlignVCenter)
-                item.setBackground(bg if bg is not None else QColor(0, 0, 0, 0))
+                item.setBackground(bg if bg is not None and c == 0 else QColor(0, 0, 0, 0))
                 item.setForeground(QColor(BID_TEXT if names == ["bid"] else ASK_TEXT if names == ["ask"] else
-                                          "#ffffff" if price == last else "#d8d8d8") if c != 2 or names else
+                                          "#ffffff" if price == last else "#d8d8d8") if c == 0 else
                                    QColor("#d8d8d8"))
-                item.setToolTip(("Bid" if names == ["bid"] else "Ask" if names == ["ask"] else "Bid and Ask")
-                                + " now" if names else ("The last price" if price == last else ""))
+                item.setToolTip((f"{side} now" + (" (the last price's step too)" if price == last else "")
+                                 if side else "The last price" if price == last else "") if c == 0 else "")
             t.item(r, 1).setData(BAR, (sch / top, rc / top))
         t.setUpdatesEnabled(True)
         if first and bars:      # a new ticker / day / step (its bars come): the Bid-Ask (else the most traded) in
