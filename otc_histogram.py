@@ -135,6 +135,7 @@ class HistogramTable(QWidget):
         self.less_btn = button("−", f"A smaller price step (by {STEP:.4f})", lambda: self.change_step(-1))
         col.addStretch(1)
         lay.addWidget(bar)
+        self.selectors = bar
 
         t = self.table = QTableWidget(0, 2)
         t.setHorizontalHeaderLabels(["Price", "Volume"])

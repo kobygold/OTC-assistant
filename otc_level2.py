@@ -115,6 +115,7 @@ def reload_text(events, side="ASK"):
     more = f"\n(and {len(events) - 4} more)" if len(events) > 4 else ""
     return "\n".join(lines) + more
 
+HIST_VOLUME = 0.75      # the histogram's Volume column: this much of a third of Level II's width (less its rest)
 PANEL_STYLE = f"""
 #level2 {{ background: #000000; }}
 #l2bar {{ background: #333333; }}
@@ -445,6 +446,7 @@ class Level2Panel(QWidget):
         from otc_histogram import HistogramTable
         self.histogram = HistogramTable(self.bid_table.verticalHeader().defaultSectionSize())
         sides.addWidget(self.histogram)
+        self.sides = sides
         root.addLayout(sides, 1)
         self.show_quote({})
         self.hold_timer = QTimer(self)
@@ -454,6 +456,20 @@ class Level2Panel(QWidget):
         self.reload_timer = QTimer(self)
         self.reload_timer.timeout.connect(lambda: in_session() and self.check_reloads())
         self.reload_timer.start(RELOAD_CHECK_MS)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.size_histogram()
+
+    def size_histogram(self):
+        """The histogram: a third of the width as the Bid and Ask tables, but its Volume column a quarter narrower
+        (HIST_VOLUME of it) - its selectors and Price column as they need."""
+        h = self.histogram
+        t = h.table
+        fixed = (h.selectors.sizeHint().width() + max(t.columnWidth(0), 45) + t.verticalScrollBar().sizeHint().width()
+                 + 2 * t.frameWidth())
+        share = (self.width() - 2 * self.sides.spacing()) / 3
+        h.setFixedWidth(max(int(fixed + HIST_VOLUME * max(share - fixed, 0)), fixed + 40))
 
     @staticmethod
     def _table(titles, sign_col=False, bid=False):
