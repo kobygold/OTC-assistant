@@ -42,7 +42,8 @@ def recorded_minutes(lines):
     volume is a trade - at its last price when the update has it, else the new high / low it made, else the last
     price so far -, at its trade time when the update has it (else the update's time). A full quote ("Q": the day's
     first, or the app started again) only sets where the volume stands (what traded before it isn't known).
-    Returns ({minute's start ms: [open, high, low, close, volume]}, the day's volume recorded)."""
+    Returns ({minute's start ms: [open, high, low, close, volume, its trades [[price, shares]]]}, the day's volume
+    recorded)."""
     out, vol, last, high, low = {}, None, None, None, None
     for line in lines:
         k, d = line.get("k"), line.get("d") or {}
@@ -62,9 +63,10 @@ def recorded_minutes(lines):
             m = int(when // 60_000 * 60_000)
             c = out.get(m)
             if c is None:
-                out[m] = [px, px, px, px, float(new - vol)]
+                out[m] = [px, px, px, px, float(new - vol), [[px, float(new - vol)]]]
             else:
                 c[1], c[2], c[3], c[4] = max(c[1], px), min(c[2], px), px, c[4] + new - vol
+                c[5].append([px, float(new - vol)])
         if new is not None:
             vol = new
         if d.get("LAST_PRICE"):
@@ -80,7 +82,8 @@ def fill_from_record(candles, ticker, folder=MARKET_LOG, days=DAYS):
     """Schwab's 1-minute candles with the minutes its history left out - trades our stream recorded (some OTC
     trades never reach Schwab's history, often the open's) - added: a day's recorded minutes that Schwab has no
     candle for, when Schwab's volume of that day is short of the recorded one - those of MIN_RECORDED shares at
-    least, and no more of them than the shortfall. The added candles have "recorded": True. Oldest first."""
+    least, and no more of them than the shortfall. The added candles have "recorded": True and "trades": their
+    [[price, shares]] (the Histogram tab's volume at each price). Oldest first."""
     from otc_recorder import read_day
     folder = Path(folder)
     if not folder.is_dir():
@@ -103,11 +106,11 @@ def fill_from_record(candles, ticker, folder=MARKET_LOG, days=DAYS):
             continue
         day = datetime.fromisoformat(name).date()
         short = total - by_day.get(day, 0)
-        for m, (o, h, l, cl, v) in sorted(minutes.items()):
+        for m, (o, h, l, cl, v, trades) in sorted(minutes.items()):
             if m not in have and eastern_date(m) == day and MIN_RECORDED <= v <= short:
                 short -= v
                 added.append({"datetime": m, "open": o, "high": h, "low": l, "close": cl, "volume": v,
-                              "recorded": True})
+                              "recorded": True, "trades": trades})
     return sorted(candles + added, key=lambda c: c["datetime"]) if added else candles
 
 
@@ -131,7 +134,7 @@ def read_candles(settings, token_path, ticker, days=DAYS):
 class MinuteLoader(QObject):
     """done(ticker, rows, error) arrives in the GUI thread. rows: (Israel time, open, high, low,
     close, volume, None, market date, recorded - a minute Schwab's history left out, made from our stream's
-    record), oldest first; error is "" when it worked."""
+    record -, its trades [[price, shares]] when recorded), oldest first; error is "" when it worked."""
     done = pyqtSignal(str, list, str)
 
     def __init__(self, settings: dict, token_path: Path):
@@ -164,5 +167,6 @@ class MinuteLoader(QObject):
         for c in fill_from_record(schwab_candles(self._client, ticker), ticker, self.record):
             ms = c["datetime"]
             rows.append((israel_time(ms), c["open"], c["high"], c["low"], c["close"],
-                         float(c.get("volume") or 0), None, eastern_date(ms), bool(c.get("recorded"))))
+                         float(c.get("volume") or 0), None, eastern_date(ms), bool(c.get("recorded")),
+                         c.get("trades")))
         return rows

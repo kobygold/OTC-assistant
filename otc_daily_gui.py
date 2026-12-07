@@ -72,7 +72,7 @@ from otc_update import Updater
 from otc_server_link import ServerLink, SharedData, set_link
 
 APP_NAME = "OTC Assistant"
-APP_VERSION = "2.7.344"
+APP_VERSION = "2.7.345"
 
 APP_DIR = Path(__file__).resolve().parent
 ORDER_LOG = APP_DIR / "order_log.txt"   # the Monitor tab's Order Log, kept between runs (this computer's)
@@ -764,6 +764,7 @@ def fix_fav_column(tbl: QTableWidget, col: int):
 
 TICKER_HISTORY = 20     # tickers kept in the ticker boxes' Down-arrow history
 MINUTES_REFRESH = 30    # seconds between readings of the 1D view's 1-minute candles
+TAB_L2, TAB_HIST, TAB_NEWS, TAB_ALERTS = range(4)   # the tabs under the chart (left of it)
 
 
 class AfterTabs(QObject):
@@ -1523,11 +1524,18 @@ class MainWindow(QMainWindow):
         self.bottom_tabs = QTabBar()
         self.bottom_tabs.setShape(QTabBar.Shape.RoundedWest)
         self.bottom_tabs.addTab("Level II")
+        self.bottom_tabs.addTab("Histogram")
         self.bottom_tabs.addTab("News")
         self.bottom_tabs.addTab("Alerts")
-        self.bottom_tabs.setTabToolTip(0, "Level II of the chart's ticker")
-        self.bottom_tabs.setTabToolTip(1, "The chart's ticker's news (the News Telegram Bot's channel, months of it)")
-        self.bottom_tabs.setTabToolTip(2, "The chart's ticker's alerts (the chosen account's), by type")
+        self.bottom_tabs.setTabToolTip(TAB_L2, "Level II of the chart's ticker")
+        self.bottom_tabs.setTabToolTip(TAB_HIST, "The chart's ticker's volume at each price, a day at a time (from "
+                                                 "the 1D chart's 1-minute candles)")
+        self.bottom_tabs.setTabToolTip(TAB_NEWS, "The chart's ticker's news (the News Telegram Bot's channel, months of it)")
+        self.bottom_tabs.setTabToolTip(TAB_ALERTS, "The chart's ticker's alerts (the chosen account's), by type")
+        from otc_histogram import HistogramPanel
+        self.histogram = HistogramPanel()
+        self.hist_loader = MinuteLoader(self.settings, APP_DIR / "schwab_token.json")     # (its own reader)
+        self.hist_loader.done.connect(self.on_hist_minutes)
         self.ticker_alerts = TickerAlerts(lambda t: self.add_alert_for(t, "price", self.alert_quote(t).get("last")
                                                                        or 0.0), self.edit_alert, self.reenable_alert,
                                           self.clear_alert, self.open_chart_of, self.clear_ticker_alerts,
@@ -1538,6 +1546,7 @@ class MainWindow(QMainWindow):
         blay.addWidget(self.bottom_tabs, 0, Qt.AlignmentFlag.AlignTop)
         self.bottom_stack = QStackedWidget()
         self.bottom_stack.addWidget(self.level2)
+        self.bottom_stack.addWidget(self.histogram)
         self.bottom_stack.addWidget(self.news_panel)
         self.bottom_stack.addWidget(self.ticker_alerts)
         self.level2_off = QLabel("Level II is off (the \"Level II\" checkbox over the chart): no Schwab stream.")
@@ -1545,7 +1554,8 @@ class MainWindow(QMainWindow):
         self.level2_off.setStyleSheet("color: #8a8a8a;")
         self.bottom_stack.addWidget(self.level2_off)
         blay.addWidget(self.bottom_stack, 1)
-        self.bottom_tabs.setCurrentIndex({"news": 1, "alerts": 2}.get(self.settings.get("bottom_tab"), 0))
+        self.bottom_tabs.setCurrentIndex({"histogram": TAB_HIST, "news": TAB_NEWS, "alerts": TAB_ALERTS}.get(
+            self.settings.get("bottom_tab"), TAB_L2))
         self.bottom_tabs.currentChanged.connect(self.on_bottom_tab)
         self.show_bottom()
         self.level2.off = not self.level2_show.isChecked()     # hidden: no stream at all
@@ -1556,6 +1566,7 @@ class MainWindow(QMainWindow):
         self.minute_timer = QTimer(self)
         self.minute_timer.setInterval(MINUTES_REFRESH * 1000)
         self.minute_timer.timeout.connect(self.refresh_intraday)
+        self.minute_timer.timeout.connect(self.refresh_histogram)
         self.minute_timer.start()
         self.chart_split = QSplitter(Qt.Orientation.Vertical)
         self.chart_split.setChildrenCollapsible(False)
@@ -2431,7 +2442,34 @@ class MainWindow(QMainWindow):
         if self.chart.intraday and self.chart.ticker and self.isVisible():
             self.minute_loader.request(self.chart.ticker)
 
+    # ---- the Histogram tab: the chart's ticker's volume at each price, from the same 1-minute candles ----
+    def histogram_shown(self, new=False):
+        """Its tab chosen (new: the window maybe still to show - the app starting; else shown now)."""
+        return (hasattr(self, "histogram") and self.bottom_tabs.currentIndex() == TAB_HIST
+                and (new or self.bottom.isVisible() and self.isVisible()))
+
+    def refresh_histogram(self, new=False):
+        """Its ticker's minutes read again (every MINUTES_REFRESH seconds while shown; new: the tab opened or
+        another ticker on the chart - shown as soon as they arrive)."""
+        ticker = self.chart.ticker or ""
+        if not self.histogram_shown(new):
+            return
+        if ticker != self.histogram.ticker:
+            self.histogram.set_rows(ticker, [])
+        if ticker:
+            self.hist_loader.request(ticker)
+
+    def on_hist_minutes(self, ticker, rows, error):
+        if ticker != (self.chart.ticker or ""):
+            return
+        if error and self.histogram.rows:
+            return          # a refresh that failed: keep the bars shown
+        self.histogram.set_last(self.chart.live.get("price"))
+        self.histogram.set_rows(ticker, rows, f"No 1-minute candles for {ticker}: {error}" if error else "")
+
     def on_minutes(self, ticker, rows, error):
+        if not error and rows and ticker == self.histogram.ticker:
+            self.histogram.set_rows(ticker, rows)       # (the same candles: the Histogram tab's too)
         if not self.chart.intraday or ticker != self.chart.ticker:
             return          # another ticker or view by now
         if error and self.chart.dates:
@@ -2772,20 +2810,23 @@ class MainWindow(QMainWindow):
 
     # ---- under the chart: Level II or the News panel ----
     def on_bottom_tab(self, index):
-        self.settings["bottom_tab"] = {1: "news", 2: "alerts"}.get(index, "level2")
+        self.settings["bottom_tab"] = {TAB_HIST: "histogram", TAB_NEWS: "news", TAB_ALERTS: "alerts"}.get(index, "level2")
         save_settings(self.settings)
         self.show_bottom()
 
     def show_bottom(self):
         """Level II (or its "off" note), the News panel or the Alerts; the area hidden only with Level II off and
         shown."""
-        news = self.bottom_tabs.currentIndex() == 1
-        alerts = self.bottom_tabs.currentIndex() == 2
+        news = self.bottom_tabs.currentIndex() == TAB_NEWS
+        alerts = self.bottom_tabs.currentIndex() == TAB_ALERTS
+        hist = self.bottom_tabs.currentIndex() == TAB_HIST
         on = self.level2_show.isChecked()
         self.bottom_stack.setCurrentWidget(self.news_panel if news else self.ticker_alerts if alerts
-                                           else self.level2 if on else self.level2_off)
-        self.bottom.setVisible(news or alerts or on)
+                                           else self.histogram if hist else self.level2 if on else self.level2_off)
+        self.bottom.setVisible(news or alerts or hist or on)
         self.show_ticker_alerts()
+        if hist:
+            self.refresh_histogram(new=True)
         if news:
             self.news_panel.set_ticker(self.chart.ticker or "")
             self.ask_news_now()
@@ -2809,10 +2850,10 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "bottom_tabs"):
             return
         down = getattr(self, "news_down", "")
-        self.bottom_tabs.setTabText(1, ("⚠ " if down else "") + (f"News ({n})" if n else "News"))
-        self.bottom_tabs.setTabTextColor(1, QColor("#ff5050") if down or (n and warn) else
+        self.bottom_tabs.setTabText(TAB_NEWS, ("⚠ " if down else "") + (f"News ({n})" if n else "News"))
+        self.bottom_tabs.setTabTextColor(TAB_NEWS, QColor("#ff5050") if down or (n and warn) else
                                          QColor("#f0a020") if n else QColor("#d8d8d8"))
-        self.bottom_tabs.setTabToolTip(1, (down + "\n\n" if down else "") +
+        self.bottom_tabs.setTabToolTip(TAB_NEWS, (down + "\n\n" if down else "") +
                                        "The chart's ticker's news (the News Telegram Bot's channel, months of it)")
 
     def screenshot_lines(self, ticker, ck=None):
@@ -3020,6 +3061,7 @@ class MainWindow(QMainWindow):
         self.update_chart_fav()
         self.show_news_button()             # the ticker's news (the News button's color and tooltip)
         self.show_ticker_alerts()           # and its alerts (the Alerts tab under the chart)
+        self.refresh_histogram(new=True)    # and its volume at each price (the Histogram tab)
         self.update_checklist()
         if self.level2_show.isChecked():
             self.level2.follow(ticker, self.chart_name)
@@ -5670,8 +5712,8 @@ class MainWindow(QMainWindow):
         if panel is None or not hasattr(self, "chart"):
             return
         n = panel.show_alerts((self.chart.ticker or "").upper(), self.alerts())
-        self.bottom_tabs.setTabText(2, f"Alerts ({n})" if n else "Alerts")
-        self.bottom_tabs.setTabTextColor(2, QColor("#d18cff") if n else QColor("#d8d8d8"))
+        self.bottom_tabs.setTabText(TAB_ALERTS, f"Alerts ({n})" if n else "Alerts")
+        self.bottom_tabs.setTabTextColor(TAB_ALERTS, QColor("#d18cff") if n else QColor("#d8d8d8"))
 
     def open_chart_of(self, ticker):
         """A ticker's chart opened (the Chart tab)."""
