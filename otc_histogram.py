@@ -58,8 +58,8 @@ def volume_at_prices(rows, day, step):
 
 class BarDelegate(QStyledItemDelegate):
     """The Volume column: a bar from the left - Schwab's (cyan), then the recorded (amber) - its length the row's
-    shares against the day's most at one price; the shares written after the bar (inside its end, dark, when
-    there's no room after it)."""
+    shares against the day's most at one price; the shares written at its left - dark where the bar is under them,
+    light past it."""
 
     def paint(self, p, option, index):
         bg = index.data(Qt.ItemDataRole.BackgroundRole)
@@ -74,16 +74,17 @@ class BarDelegate(QStyledItemDelegate):
             p.fillRect(QRectF(r.left() + w1, r.top(), max(w2, 1.0), r.height()), RECORDED)
         text = index.data(Qt.ItemDataRole.DisplayRole)
         if text:
-            tw = option.fontMetrics.horizontalAdvance(text) + 8
-            end = r.left() + (w1 + w2 if w1 + w2 else 0)
-            if end + tw <= r.right():
-                p.setPen(QColor("#d8d8d8"))
-                p.drawText(QRectF(end + 4, r.top(), tw, r.height()), Qt.AlignmentFlag.AlignLeft
-                           | Qt.AlignmentFlag.AlignVCenter, text)
-            else:
+            # at the left, over the bar and past it: light on the dark background, dark on the bar (clipped to it)
+            box = QRectF(r.left() + 3, r.top(), r.width() - 3, r.height())
+            align = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+            p.save()
+            p.setPen(QColor("#e8e8e8"))
+            p.drawText(box, align, text)
+            if w1 + w2:
+                p.setClipRect(QRectF(r.left(), r.top(), max(w1 + w2, 1.0), r.height()))
                 p.setPen(QColor("#000000"))
-                p.drawText(QRectF(r.left(), r.top(), end - r.left() - 4, r.height()), Qt.AlignmentFlag.AlignRight
-                           | Qt.AlignmentFlag.AlignVCenter, text)
+                p.drawText(box, align, text)
+            p.restore()
 
 
 class HistogramTable(QWidget):
