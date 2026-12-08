@@ -256,7 +256,7 @@ class NewsPanel(QWidget):
         self.news_of, self.history = news_of, history
         self.ticker = ""
         self.items = []
-        self.kind_filter, self.days = None, 180
+        self.kind_filter, self.days = None, 365
         root = QVBoxLayout(self)
         root.setContentsMargins(4, 2, 4, 2)
         root.setSpacing(3)
@@ -288,7 +288,7 @@ class NewsPanel(QWidget):
             return group
         self.filters = segment(FILTERS, self.set_filter, 0)
         top.addSpacing(8)
-        self.ranges = segment(RANGES, self.set_days, 2)
+        self.ranges = segment(RANGES, self.set_days, 3)     # (1Y: the whole history)
         top.addSpacing(8)
         web = QPushButton("OTC Markets ↗")
         web.setToolTip("The ticker's news page on otcmarkets.com, in the browser")

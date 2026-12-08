@@ -313,12 +313,12 @@ const QA_NAMES = { bid: "Bid", ask: "Ask" };
 // (the Bid falling to the price, the Ask rising to it)
 const QA_CONDS = { bid: "le", ask: "ge" }, QA_SIGNS = { bid: "≤", ask: "≥" };
 // the ticker's news (the desktop's News panel's list, its right side left out): the filters and the range (1M / 3M /
-// 6M) as there, a warning red; S.nw: the filter and range chosen (kept from ticker to ticker)
+// 6M / 1Y, a year first) as there, a warning red; S.nw: the filter and range chosen (kept from ticker to ticker)
 const NEWS_FIRST = 10;     // (the newest shown; Show all: the rest)
 function renderTickerNews(view) {
   const n = view.news;
   if (!n) return "";
-  const st = S.nw || (S.nw = { f: 0, d: 180 });
+  const st = S.nw || (S.nw = { f: 0, d: 365 });
   const [, fv] = n.filters[st.f] || n.filters[0];
   const rows = n.rows.filter(r => r.a < st.d && (fv == null || (fv === "warn" ? r.w : r.f.some(k => fv.includes(k)))));
   const sum = n.sum[String(st.d)];
@@ -1153,9 +1153,9 @@ function setup() {
         `<button data-qaok="1" style="background:#1c8a3e;color:#fff">OK</button></div>`);
       return;
     }
-    if (t.dataset.nf != null) { S.nw = Object.assign(S.nw || { d: 180 }, { f: Number(t.dataset.nf) }); render(); return; }
+    if (t.dataset.nf != null) { S.nw = Object.assign(S.nw || { d: 365 }, { f: Number(t.dataset.nf) }); render(); return; }
     if (t.dataset.nr != null) { S.nw = Object.assign(S.nw || { f: 0 }, { d: Number(t.dataset.nr) }); render(); return; }
-    if (t.dataset.nall) { S.nw = Object.assign(S.nw || { f: 0, d: 180 }, { all: !(S.nw && S.nw.all) }); render(); return; }
+    if (t.dataset.nall) { S.nw = Object.assign(S.nw || { f: 0, d: 365 }, { all: !(S.nw && S.nw.all) }); render(); return; }
     if (t.dataset.nweb) {
       const url = `https://www.otcmarkets.com/stock/${encodeURIComponent(t.dataset.nweb)}/news`;
       if (TG && TG.openLink) TG.openLink(url); else window.open(url, "_blank");

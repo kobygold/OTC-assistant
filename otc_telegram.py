@@ -752,7 +752,7 @@ class TelegramBot:
         import otc_news_db
         try:
             con = self.server.news_db()
-            return otc_news_db.of_ticker(con, ticker, 30, 3), otc_news_db.history_text(otc_news_db.history(con, ticker))
+            return otc_news_db.of_ticker(con, ticker, 30, 3), otc_news_db.history_text(otc_news_db.history(con, ticker, 365))
         except Exception:
             return info.news(self.server.store, ticker), None
 

@@ -654,8 +654,8 @@ class MiniViews(QObject):
         return otc_news.status_text((self.win.shared.items.get(otc_news.STATUS_KEY) or [0, None])[1])
 
     def ticker_news(self, ticker):
-        """The Ticker tab's News: the desktop's News panel's list (its right side left out), 6 months of it, newest
-        first (a year): rows {"t" (yyyy-mm-dd HH:MM), "k" (kind), "x" (text), "w" (a warning), "a" (days ago), "f" (its kinds),
+        """The Ticker tab's News: the desktop's News panel's list (its right side left out), a year of it, newest
+        first: rows {"t" (yyyy-mm-dd HH:MM), "k" (kind), "x" (text), "w" (a warning), "a" (days ago), "f" (its kinds),
         "alt" (a filter's index -> [kind, text]: the line shown with it, when not the same)}, and "sum" (days -> the
         months in a line). Read again every NEWS_S."""
         import time as _time
