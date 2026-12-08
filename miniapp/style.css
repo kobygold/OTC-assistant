@@ -372,5 +372,4 @@ button:disabled { opacity: 0.6; }
 .hgNote { padding: 6px 8px; }
 
 /* the chart's labels' buttons (under the picture): lit while shown */
-.chartTags { margin: 6px 10px; align-items: center; flex-wrap: wrap; }
-.chartTags span { color: var(--dim); font-size: 14px; margin-right: 3px; }
+.chartTags { margin: 6px 10px; align-items: center; }

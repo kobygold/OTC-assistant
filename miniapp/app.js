@@ -393,7 +393,7 @@ function renderChart(view, card, range) {
   const tags = CHART_TAGS.map(([k, name]) => `<button data-ctag="${k}" class="${chartHide().includes(k) ? "" : "on"}">${name}</button>`).join("");
   return tickerHead(card, `<div class="ranges">${ranges}</div>`) +
     `<div class="chartBox">${img}<div class="xhair" hidden><i class="xv"></i><i class="xh"></i></div></div>` +
-    `<div class="ranges chartTags"><span>Labels:</span>${tags}</div>`;
+    `<div class="ranges chartTags">${tags}</div>`;
 }
 // the chart's labels shown / hidden (its buttons, kept on the phone; the main server's app draws the chart so):
 // q the Bid / Ask tags, l Level II's other prices, p the current price, b the bounce range's levels, o the open
