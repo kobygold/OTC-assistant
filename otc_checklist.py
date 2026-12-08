@@ -643,8 +643,8 @@ def red_x_icon(color="#d0101a"):
 
 class SpeechBubble(QLabel):
     """A comics bubble: a rounded box with a small arrow on its right pointing at what it tells of. Dragged with
-    the mouse it stays moved that much from its place (each line's - `key` - its own, as long as the app runs); a
-    double-click puts it back."""
+    the mouse it stays moved that much from its place while it shows (each line's - `key` - its own); shown again
+    after it hid, it starts at its place. A double-click puts it back."""
     ARROW = 9
 
     def __init__(self, parent=None):
@@ -660,6 +660,8 @@ class SpeechBubble(QLabel):
 
     def place(self, anchor, key):
         """At its place (anchor: its top left there), moved as it was dragged; inside its window."""
+        if self.isHidden():
+            self.offsets.clear()        # (opened again: at its place)
         self.anchor, self.key = QPoint(anchor), key
         self._move_to(self.anchor + self.offsets.get(key, QPoint()))
 
