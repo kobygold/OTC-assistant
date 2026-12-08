@@ -150,7 +150,7 @@ class MiniViews(QObject):
         self.trade_sigs = {}        # ticker -> its ATM trade's orders as last seen (a new / changed one: synced)
         self.news_read = {}         # ticker -> (time read, its News section)
         self.chart_hide = {}        # account -> the labels its phone hid on the chart: q (Bid / Ask), l (Level II),
-                                    # p (the price), b (the bounce range's)
+                                    # p (the price), b (the bounce range's), o (the open orders')
         self.hist_asked = {}        # ticker -> when its 1-minute candles were asked for the histogram
         self.hists = {}             # ticker -> (the minutes it was made of, the histogram view)
         self.timer = QTimer(self)
@@ -840,6 +840,7 @@ class MiniViews(QObject):
         chart.show_quote_tags, chart.show_book_tags = "q" not in hide, "l" not in hide
         chart.show_last_tags = chart.show_last_tags and "p" not in hide
         chart.show_bounce_labels = "b" not in hide
+        chart.show_order_labels = "o" not in hide
         risk = ticker_risk(ticker)
         chart.set_risk(w.risk_icons[risk[0]], risk[1]) if risk else chart.set_risk()
         if time.time() - c["read"] > (MINUTES_S if rng == "1D" else CANDLES_S):

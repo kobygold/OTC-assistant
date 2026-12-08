@@ -396,8 +396,9 @@ function renderChart(view, card, range) {
     `<div class="ranges chartTags"><span>Labels:</span>${tags}</div>`;
 }
 // the chart's labels shown / hidden (its buttons, kept on the phone; the main server's app draws the chart so):
-// q the Bid / Ask tags, l Level II's other prices, p the current price, b the bounce range's levels
-const CHART_TAGS = [["q", "Bid/Ask"], ["l", "Level 2"], ["p", "Price"], ["b", "Bounces"]];
+// q the Bid / Ask tags, l Level II's other prices, p the current price, b the bounce range's levels, o the open
+// orders' two (their "BUY +4225 LMT" tag and their price on the axis; their line stays)
+const CHART_TAGS = [["q", "Bid/Ask"], ["l", "Level 2"], ["p", "Price"], ["b", "Bounces"], ["o", "Orders"]];
 function chartHide() { return localGet("chartHide") || ""; }
 function sendChartHide() {
   if (ws && ws.readyState === 1 && S.ticker && S.tab === "chart") ws.send(JSON.stringify({ t: "zoom", key: chartKey(), hide: chartHide() }));

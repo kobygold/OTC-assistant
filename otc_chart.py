@@ -225,6 +225,7 @@ class CandleChart(DrawingsMixin, QWidget):
         self.show_quote_tags = True    # (of them: the Bid / Ask tags - the Mini App's buttons hide them apart)
         self.show_book_tags = True     # (of them: Level II's other prices)
         self.show_bounce_labels = True  # the bounce range's levels at the right
+        self.show_order_labels = True   # the open orders' two labels: "BUY +4225 LMT x" and the price on the axis
         self.held = False           # the bid, ask and book are the last close's (gray text), not live
         self.avg_period = AVG_PERIOD   # days in the volume average and median
         self.intraday = False          # 1-minute candles (the 1D view) instead of days
@@ -1256,6 +1257,9 @@ class CandleChart(DrawingsMixin, QWidget):
             if not off:
                 p.setPen(QPen(color, 1, Qt.PenStyle.SolidLine if o.get("atm") else Qt.PenStyle.DashLine))
                 p.drawLine(QPointF(price.left() + 1, y), QPointF(price.right() - 1, y))
+            if not self.show_order_labels:      # (the Mini App's button: the line only)
+                continue
+            if not off:
                 # its price on the right axis, as thinkorswim shows an order's: coloured as its tag
                 self._axis_tag(p, price.right() + 1, y, fmt_axis(value), color.darker(230), QColor("#ffffff"),
                                bold=True, arrow="axis", outline=color)
