@@ -642,7 +642,9 @@ def red_x_icon(color="#d0101a"):
 
 
 class SpeechBubble(QLabel):
-    """A comics bubble: a rounded box with a small arrow on its right pointing at what it tells of."""
+    """A comics bubble: a rounded box with a small arrow on its right pointing at what it tells of. Dragged with
+    the mouse it stays moved that much from its place (each line's - `key` - its own, as long as the app runs); a
+    double-click puts it back."""
     ARROW = 9
 
     def __init__(self, parent=None):
@@ -650,6 +652,54 @@ class SpeechBubble(QLabel):
         self.bg, self.border = QColor("#0f3d1a"), QColor("#1db31d")
         self.setContentsMargins(8, 3, 8 + self.ARROW, 3)
         self.setStyleSheet("QLabel { background: transparent; color: #ffffff; font-weight: bold; }")
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        self.anchor = QPoint()      # its own place (its arrow at what it tells of)
+        self.key = None
+        self.offsets = {}           # key -> how far it was dragged from its place
+        self._grab = None           # (the mouse's global point, the offset) while dragging
+
+    def place(self, anchor, key):
+        """At its place (anchor: its top left there), moved as it was dragged; inside its window."""
+        self.anchor, self.key = QPoint(anchor), key
+        self._move_to(self.anchor + self.offsets.get(key, QPoint()))
+
+    def _move_to(self, at):
+        win = self.parentWidget()
+        if win is not None:
+            at = QPoint(min(max(at.x(), 0), max(win.width() - self.width(), 0)),
+                        min(max(at.y(), 0), max(win.height() - self.height(), 0)))
+        self.move(at)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._grab = (event.globalPosition().toPoint(), self.offsets.get(self.key, QPoint()))
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._grab is not None:
+            start, offset = self._grab
+            self.offsets[self.key] = offset + event.globalPosition().toPoint() - start
+            self._move_to(self.anchor + self.offsets[self.key])
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if self._grab is not None:
+            self._grab = None
+            self.offsets[self.key] = self.pos() - self.anchor      # (as far as the window let it go)
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        self.offsets.pop(self.key, None)
+        self._move_to(self.anchor)
+        event.accept()
 
     def set_colors(self, bg, border):
         self.bg, self.border = QColor(bg), QColor(border)
@@ -4449,8 +4499,7 @@ class ChecklistPanel(QWidget):
             if bubble is not None:
                 bubble.deleteLater()
             # (the window's: to the left of the checklist's left column, over what's beside the panel)
-            bubble = self.buy_bubble = SpeechBubble(top)
-            bubble.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            bubble = self.buy_bubble = SpeechBubble(top)     # (dragged aside by the mouse when in the way)
         cb = self.change_bubble
         net = cb["net"]
         bg, border, bright = ("#0f3d1a", "#1db31d", "#4cff6a") if net >= 0 else ("#4a1014", "#e0404f", "#ff6b78")
@@ -4463,7 +4512,7 @@ class ChecklistPanel(QWidget):
         # on the entry's line, its arrow's tip at the panel's left edge (pointing at the left column)
         at = lock.mapTo(top, QPoint(0, lock.height() // 2))
         edge = self.mapTo(top, QPoint(0, 0)).x()
-        bubble.move(max(edge - bubble.width() - 1, 0), at.y() - bubble.height() // 2)
+        bubble.place(QPoint(max(edge - bubble.width() - 1, 0), at.y() - bubble.height() // 2), key)
         bubble.show()
         bubble.raise_()
 
