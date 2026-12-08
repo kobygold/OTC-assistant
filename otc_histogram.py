@@ -295,8 +295,6 @@ class HistogramTable(QWidget):
                 item.setForeground(QColor(BID_TEXT if names == ["bid"] else ASK_TEXT if names == ["ask"] else
                                           "#ffffff" if price == last else "#d8d8d8") if c == 0 else
                                    QColor("#d8d8d8"))
-                item.setToolTip((f"{side} now" + (" (the last price's step too)" if price == last else "")
-                                 if side else "The last price" if price == last else "") if c == 0 else "")
             t.item(r, 1).setData(BAR, (sch / top, rc / top))
             t.item(r, 0).setData(BOTH, len(names) > 1)
         t.setUpdatesEnabled(True)
