@@ -390,8 +390,17 @@ function renderChart(view, card, range) {
   const ranges = RANGES.map(r => `<button data-range="${r}" class="${r === range ? "on" : ""}">${r}</button>`).join("");
   // (the picture's info line only shows the cursor's candle: the ticker, its risk and the ATM trade's steps here,
   // as the checklist's title, with the ranges)
+  const tags = CHART_TAGS.map(([k, name]) => `<button data-ctag="${k}" class="${chartHide().includes(k) ? "" : "on"}">${name}</button>`).join("");
   return tickerHead(card, `<div class="ranges">${ranges}</div>`) +
-    `<div class="chartBox">${img}<div class="xhair" hidden><i class="xv"></i><i class="xh"></i></div></div>`;
+    `<div class="chartBox">${img}<div class="xhair" hidden><i class="xv"></i><i class="xh"></i></div></div>` +
+    `<div class="ranges chartTags"><span>Labels:</span>${tags}</div>`;
+}
+// the chart's labels shown / hidden (its buttons, kept on the phone; the main server's app draws the chart so):
+// q the Bid / Ask tags, l Level II's other prices, p the current price, b the bounce range's levels
+const CHART_TAGS = [["q", "Bid/Ask"], ["l", "Level 2"], ["p", "Price"], ["b", "Bounces"]];
+function chartHide() { return localGet("chartHide") || ""; }
+function sendChartHide() {
+  if (ws && ws.readyState === 1 && S.ticker && S.tab === "chart") ws.send(JSON.stringify({ t: "zoom", key: chartKey(), hide: chartHide() }));
 }
 // the Chart and Level II tabs' line: the ticker (as the checklist's title), its risk, the ATM trade's steps; then `right`
 function tickerHead(card, right) {
@@ -1101,7 +1110,7 @@ function subscribe() {
     .concat(S.ticker && S.tab === "l2" ? ["hist:" + S.ticker] : [])
     .concat(S.tab === "orders" ? ["orders"] : []).concat(S.tab === "alerts" ? ["alerts"] : [])
     .concat(["news"]);         // (always: the Inbox tab's count of new ones)
-  if (ws && ws.readyState === 1 && S.account) ws.send(JSON.stringify({ t: "sub", account: S.account, views }));
+  if (ws && ws.readyState === 1 && S.account) { ws.send(JSON.stringify({ t: "sub", account: S.account, views })); sendChartHide(); }
   Z.target = null; Z.again = false; Z.want = {}; Z.local = null; Z.cur = null;   // (another chart: as its range shows it)
 }
 
@@ -1176,7 +1185,7 @@ function setup() {
   });
   for (const ev of ["pointerup", "pointercancel"]) document.addEventListener(ev, stepHoldEnd);
   document.addEventListener("click", (e) => {
-    const t = e.target.closest("[data-hgday],[data-hgstep],[data-nf],[data-nr],[data-nall],[data-nweb],[data-favstar],[data-favset],[data-favrm],[data-qaok],[data-qano],[data-qastep],[data-qaset],[data-fills],[data-shot],[data-online],[data-sfstep],[data-scanfilters],[data-scanf],[data-favseg],[data-scan],[data-scantk],[data-news],[data-accts],[data-dlg],[data-op],[data-check],[data-choice],[data-mark],[data-edtool],[data-addalert],[data-alert],[data-alertdo],[data-act],[data-cell],[data-limit],[data-seg],[data-show],[data-showall],[data-tab],[data-range],[data-open],[data-ticker],[data-soon],[data-tip],[data-acct],#sheet");
+    const t = e.target.closest("[data-ctag],[data-hgday],[data-hgstep],[data-nf],[data-nr],[data-nall],[data-nweb],[data-favstar],[data-favset],[data-favrm],[data-qaok],[data-qano],[data-qastep],[data-qaset],[data-fills],[data-shot],[data-online],[data-sfstep],[data-scanfilters],[data-scanf],[data-favseg],[data-scan],[data-scantk],[data-news],[data-accts],[data-dlg],[data-op],[data-check],[data-choice],[data-mark],[data-edtool],[data-addalert],[data-alert],[data-alertdo],[data-act],[data-cell],[data-limit],[data-seg],[data-show],[data-showall],[data-tab],[data-range],[data-open],[data-ticker],[data-soon],[data-tip],[data-acct],#sheet");
     if (!t) return;
     if (t.dataset.dlg === "close" && S.edit) { S.edit = null; S.act = null; sheet(""); return; }
     if (t.dataset.dlg || t.dataset.op || t.dataset.check || t.dataset.choice) { onDialogTap(t); return; }
@@ -1210,6 +1219,11 @@ function setup() {
       return;
     }
     if (t.dataset.nf != null) { S.nw = Object.assign(S.nw || { d: 365 }, { f: Number(t.dataset.nf) }); render(); return; }
+    if (t.dataset.ctag) {
+      const h = chartHide(), k = t.dataset.ctag;
+      localSet("chartHide", h.includes(k) ? h.replace(k, "") : h + k);
+      sendChartHide(); render(); return;
+    }
     if (t.dataset.hgday != null && S.hg) {
       const days = ((S.views["hist/" + S.account + "/" + S.ticker] || {}).days) || [];
       const i = days.findIndex(x => x.d === S.hg.d) + Number(t.dataset.hgday);

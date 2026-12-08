@@ -370,3 +370,7 @@ button:disabled { opacity: 0.6; }
 .hgT { position: absolute; right: 3px; top: 50%; transform: translateY(-50%); color: #d8d8d8; white-space: nowrap; }
 .hgT.dark { color: #000; }
 .hgNote { padding: 6px 8px; }
+
+/* the chart's labels' buttons (under the picture): lit while shown */
+.chartTags { margin: 6px 10px; align-items: center; flex-wrap: wrap; }
+.chartTags span { color: var(--dim); font-size: 14px; margin-right: 3px; }

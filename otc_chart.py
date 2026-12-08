@@ -222,6 +222,9 @@ class CandleChart(DrawingsMixin, QWidget):
         self.show_expirations = True
         self.show_last_tags = True     # the last price tag on the right axis
         self.show_bid_ask_tags = True  # the live bid and ask tags on the right
+        self.show_quote_tags = True    # (of them: the Bid / Ask tags - the Mini App's buttons hide them apart)
+        self.show_book_tags = True     # (of them: Level II's other prices)
+        self.show_bounce_labels = True  # the bounce range's levels at the right
         self.held = False           # the bid, ask and book are the last close's (gray text), not live
         self.avg_period = AVG_PERIOD   # days in the volume average and median
         self.intraday = False          # 1-minute candles (the 1D view) instead of days
@@ -713,7 +716,7 @@ class CandleChart(DrawingsMixin, QWidget):
             book = self.book if self.book[0] == self.ticker else ("", [], [])
             levels = {"bid": self._levels(book[1]), "ask": self._levels(book[2])}
             # colored as in the Level II box: its price level's blue, gold text
-            for k in ("ask", "bid"):
+            for k in ("ask", "bid") if self.show_book_tags else ():
                 for value, (total, level) in sorted(levels[k].items(), reverse=k == "bid"):
                     y = py(value)
                     if value == self.live.get(k) or not price.top() <= y <= price.bottom():
@@ -724,7 +727,7 @@ class CandleChart(DrawingsMixin, QWidget):
                                          bg, QColor(HELD if self.held else GOLD), arrow="inside")
                     self._tag_points.append((tip.x(), tip.y(), value, 1))
             tags = []
-            for k, label, bg in (("ask", "Ask", ASK_TAG), ("bid", "Bid", BID_TAG)):
+            for k, label, bg in (("ask", "Ask", ASK_TAG), ("bid", "Bid", BID_TAG)) if self.show_quote_tags else ():
                 value = self.live.get(k)
                 if not value:
                     continue
@@ -753,7 +756,8 @@ class CandleChart(DrawingsMixin, QWidget):
 
         if not self.intraday:
             self._draw_zone_labels(p, price, py)
-        self._draw_bounce_labels(p, price, py)
+        if self.show_bounce_labels:
+            self._draw_bounce_labels(p, price, py)
 
         # X axis labels
         self._draw_x_axis(p, price, vol)

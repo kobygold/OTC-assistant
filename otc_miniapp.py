@@ -387,6 +387,8 @@ class MiniApp:
             if "cursor" in msg:
                 cur = msg["cursor"]
                 out["cursor"] = None if cur is None else [float(cur[0]), float(cur[1])]
+            if isinstance(msg.get("hide"), str):     # the chart's labels hidden (its buttons): letters
+                out["hide"] = "".join(c for c in msg["hide"] if c in "qlpb")
             if msg.get("reset"):
                 out["reset"] = True
             elif "first" in msg or "count" in msg:
