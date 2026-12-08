@@ -346,3 +346,27 @@ button:disabled { opacity: 0.6; }
 .chgBubble .chgMath { color: #ffd84a; font-family: var(--mono); }
 .chgBubble.gain .chgNet { color: #4cff6a; }
 .chgBubble.loss .chgNet { color: #ff6b78; }
+
+/* the volume histogram under Level II (renderHist): price | a bar with its shares at the right - dark on the bar,
+   light past it (the dark copy clipped to the bar) */
+.hgBox { margin-top: 8px; }
+.hgCtl { display: flex; align-items: center; gap: 4px; }
+.hgCtl button { min-width: 30px; height: 28px; padding: 0 6px; border-radius: 7px; border: 1px solid #2c3136;
+  background: #1d2125; color: #e6e9ec; font-size: 15px; }
+.hgCtl button:disabled { opacity: .35; }
+.hgDay, .hgStep { font-size: 13.5px; color: var(--text); font-variant-numeric: tabular-nums; }
+.hgStep { margin: 0 2px; }
+.hgDay { margin: 0 2px; white-space: nowrap; }
+.hgBox .boxHead { flex-wrap: wrap; gap: 4px; }
+.hgRows { display: grid; grid-template-columns: max-content minmax(0, 1fr); font-size: 14px;
+  font-variant-numeric: tabular-nums; padding: 0 2px; }      /* (one grid: the prices' column alike wide) */
+.hgRow { display: contents; }
+.hgP { padding: 3px 4px; color: #d8d8d8; white-space: nowrap; }
+.hgP.bid { background: #0f3d1a; color: #4cff6a; } .hgP.ask { background: #4a1014; color: #ff6b78; }
+.hgP.both { background: #3a3410; color: #fff; } .hgP.last { color: #fff; }
+.hgB { color: #4cff6a; } .hgA { color: #ff6b78; }
+.hgV { position: relative; margin: 2px 2px 2px 4px; min-height: 18px; }
+.hgFill { position: absolute; inset: 0; }
+.hgT { position: absolute; right: 3px; top: 50%; transform: translateY(-50%); color: #d8d8d8; white-space: nowrap; }
+.hgT.dark { color: #000; }
+.hgNote { padding: 6px 8px; }

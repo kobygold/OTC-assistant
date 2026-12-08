@@ -401,7 +401,62 @@ function tickerHead(card, right) {
 // ---- the Level II tab (view "card": its book, as the desktop's Level II panel) ----
 function renderL2(card) {
   if (!card) return tickerHead(null) + `<div class="empty">Waiting for the ticker…</div>`;
-  return tickerHead(card) + l2Bar(card) + `<div class="cardPage">` + renderBook(card.book) + `</div>`;
+  return tickerHead(card) + l2Bar(card) + `<div class="cardPage">` + renderBook(card.book) +
+    renderHist(S.views["hist/" + S.account + "/" + S.ticker], card) + `</div>`;
+}
+// ---- the volume histogram under Level II (view "hist": the desktop's, on the right of its Level II): a day's
+// volume at each price step, highest on top; Schwab's minutes cyan, our stream's record amber; today's Bid / Ask /
+// last price marked. ◀ ▶ the day, − + the step (adds the server's finest steps up: whole 0.0001s, no float
+// rounding). S.hg: {ticker, d (the day shown), k (the step in finest steps)} ----
+const HG_UNIT = 0.0001, HG_MAX_ROWS = 400;
+function renderHist(view, card) {
+  const head = (mid) => `<div class="box bookWide hgBox"><div class="boxHead"><b>Histogram</b>${mid || ""}</div>`;
+  if (!view || view.reading) return head() + `<div class="dim hgNote">Reading ${esc(S.ticker)}'s 1-minute candles…</div></div>`;
+  const days = view.days || [];
+  if (!days.length) return head() + `<div class="dim hgNote">No trades of ${esc(S.ticker)} in the last days.</div></div>`;
+  if (!S.hg || S.hg.ticker !== S.ticker) S.hg = { ticker: S.ticker, d: null, k: 1 };
+  let i = days.findIndex(x => x.d === S.hg.d);
+  if (i < 0) { i = days.length - 1; S.hg.d = days[i].d; }
+  const day = days[i], today = i === days.length - 1;
+  const baseU = Math.max(1, Math.round(day.base / HG_UNIT)), stepU = baseU * S.hg.k;
+  const bin = p => Math.floor(Math.round(p / HG_UNIT) / stepU + 1e-9) * stepU;     // (the step's low end, in 0.0001s)
+  const bars = new Map();
+  let total = 0, rec = 0;
+  for (const [p, a, b] of day.v) {
+    const k = bin(p), v = bars.get(k) || [0, 0];
+    v[0] += a; v[1] += b; bars.set(k, v); total += a + b; rec += b;
+  }
+  const q = (card && card.quote) || {}, marks = new Map();
+  if (today) for (const [name, price] of [["bid", q.bid], ["ask", q.ask]]) if (price) { const k = bin(price); marks.set(k, (marks.get(k) || []).concat(name)); }
+  const last = today && q.last ? bin(q.last) : null;
+  const keys = [...bars.keys(), ...marks.keys()];
+  const lo = Math.min(...keys), hi = Math.max(...keys);
+  let steps = [];
+  for (let k = hi; k >= lo; k -= stepU) steps.push(k);
+  // (too many rows: those around the Bid / Ask - else the most traded - shown)
+  let cut = "";
+  if (steps.length > HG_MAX_ROWS) {
+    const at = marks.size ? [...marks.keys()].reduce((x, y) => x + y) / marks.size : [...bars.entries()].sort((x, y) => (y[1][0] + y[1][1]) - (x[1][0] + x[1][1]))[0][0];
+    const c = steps.findIndex(k => k <= at), from = Math.max(0, Math.min(c - HG_MAX_ROWS / 2, steps.length - HG_MAX_ROWS));
+    cut = `${steps.length - HG_MAX_ROWS} rows left out (a bigger step shows them all)`;
+    steps = steps.slice(from, from + HG_MAX_ROWS);
+  }
+  const top = Math.max(...[...bars.values()].map(v => v[0] + v[1]), 1);
+  const dec = Math.max(4, -Math.floor(Math.log10(stepU * HG_UNIT) + 1e-9));
+  const fv = v => v >= 1e6 ? (v / 1e6).toFixed(2) + "M" : v >= 1e4 ? (v / 1e3).toFixed(1) + "K" : Math.round(v).toLocaleString("en-US");
+  const rows = steps.map(k => {
+    const [a, b] = bars.get(k) || [0, 0], names = marks.get(k) || [];
+    const side = names.length > 1 ? `<span class="hgB">Bid</span>/<span class="hgA">Ask</span>` : names[0] === "bid" ? "Bid" : names[0] === "ask" ? "Ask" : "";
+    const cls = names.length > 1 ? " both" : names[0] === "bid" ? " bid" : names[0] === "ask" ? " ask" : k === last ? " last" : "";
+    const wa = a / top * 100, wb = b / top * 100, txt = a + b ? fv(a + b) : "";
+    return `<div class="hgRow"><span class="hgP${cls}">${(k * HG_UNIT).toFixed(dec)}${side ? ` ◀${side}` : k === last ? " ◀" : ""}</span>` +
+      `<span class="hgV"><span class="hgT">${txt}</span><span class="hgFill" style="clip-path:inset(0 ${(100 - wa - wb).toFixed(2)}% 0 0);` +
+      `background:linear-gradient(to right,#2ad4e6 ${wa.toFixed(2)}%,#ffb300 ${wa.toFixed(2)}%)"><span class="hgT dark">${txt}</span></span></span></div>`;
+  }).join("");
+  const mid = `<span class="hgCtl"><button data-hgday="-1"${i > 0 ? "" : " disabled"}>◀</button><span class="hgDay" data-tip="${esc(fv(total) + " shares that day" + (rec ? ` (${fv(rec)} from our stream's record)` : ""))}">${esc(day.label)}</span>` +
+    `<button data-hgday="1"${i < days.length - 1 ? "" : " disabled"}>▶</button>` +
+    `<button data-hgstep="-1"${S.hg.k > 1 ? "" : " disabled"}>−</button><span class="hgStep">${(stepU * HG_UNIT).toFixed(dec)}</span><button data-hgstep="1">+</button></span>`;
+  return head(mid) + `<div class="hgRows">${rows}</div>` + (cut ? `<div class="dim hgNote">${esc(cut)}</div>` : "") + `</div>`;
 }
 // the desktop Level II's quote bar: the last price (and its change from yesterday's close), the bid and the ask,
 // price and size each green after it went up, red after it went down, yellow before any change; gray while held
@@ -1043,6 +1098,7 @@ function subscribe() {
   // (the chart's picture only while it's shown: it's the biggest)
   const views = ["favs"].concat((S.tab === "favs" && S.favSeg === "scan") || S.listOf === "scan" ? ["scan"] : []).concat(S.ticker ? ["card:" + S.ticker] : [])
     .concat(S.ticker && S.tab === "chart" ? ["chart:" + S.ticker + ":" + S.range] : [])
+    .concat(S.ticker && S.tab === "l2" ? ["hist:" + S.ticker] : [])
     .concat(S.tab === "orders" ? ["orders"] : []).concat(S.tab === "alerts" ? ["alerts"] : [])
     .concat(["news"]);         // (always: the Inbox tab's count of new ones)
   if (ws && ws.readyState === 1 && S.account) ws.send(JSON.stringify({ t: "sub", account: S.account, views }));
@@ -1120,7 +1176,7 @@ function setup() {
   });
   for (const ev of ["pointerup", "pointercancel"]) document.addEventListener(ev, stepHoldEnd);
   document.addEventListener("click", (e) => {
-    const t = e.target.closest("[data-nf],[data-nr],[data-nall],[data-nweb],[data-favstar],[data-favset],[data-favrm],[data-qaok],[data-qano],[data-qastep],[data-qaset],[data-fills],[data-shot],[data-online],[data-sfstep],[data-scanfilters],[data-scanf],[data-favseg],[data-scan],[data-scantk],[data-news],[data-accts],[data-dlg],[data-op],[data-check],[data-choice],[data-mark],[data-edtool],[data-addalert],[data-alert],[data-alertdo],[data-act],[data-cell],[data-limit],[data-seg],[data-show],[data-showall],[data-tab],[data-range],[data-open],[data-ticker],[data-soon],[data-tip],[data-acct],#sheet");
+    const t = e.target.closest("[data-hgday],[data-hgstep],[data-nf],[data-nr],[data-nall],[data-nweb],[data-favstar],[data-favset],[data-favrm],[data-qaok],[data-qano],[data-qastep],[data-qaset],[data-fills],[data-shot],[data-online],[data-sfstep],[data-scanfilters],[data-scanf],[data-favseg],[data-scan],[data-scantk],[data-news],[data-accts],[data-dlg],[data-op],[data-check],[data-choice],[data-mark],[data-edtool],[data-addalert],[data-alert],[data-alertdo],[data-act],[data-cell],[data-limit],[data-seg],[data-show],[data-showall],[data-tab],[data-range],[data-open],[data-ticker],[data-soon],[data-tip],[data-acct],#sheet");
     if (!t) return;
     if (t.dataset.dlg === "close" && S.edit) { S.edit = null; S.act = null; sheet(""); return; }
     if (t.dataset.dlg || t.dataset.op || t.dataset.check || t.dataset.choice) { onDialogTap(t); return; }
@@ -1154,6 +1210,13 @@ function setup() {
       return;
     }
     if (t.dataset.nf != null) { S.nw = Object.assign(S.nw || { d: 365 }, { f: Number(t.dataset.nf) }); render(); return; }
+    if (t.dataset.hgday != null && S.hg) {
+      const days = ((S.views["hist/" + S.account + "/" + S.ticker] || {}).days) || [];
+      const i = days.findIndex(x => x.d === S.hg.d) + Number(t.dataset.hgday);
+      if (days[i]) { S.hg.d = days[i].d; render(); }
+      return;
+    }
+    if (t.dataset.hgstep != null && S.hg) { S.hg.k = Math.max(1, S.hg.k + Number(t.dataset.hgstep)); render(); return; }
     if (t.dataset.nr != null) { S.nw = Object.assign(S.nw || { f: 0 }, { d: Number(t.dataset.nr) }); render(); return; }
     if (t.dataset.nall) { S.nw = Object.assign(S.nw || { f: 0, d: 365 }, { all: !(S.nw && S.nw.all) }); render(); return; }
     if (t.dataset.nweb) {

@@ -18,6 +18,9 @@ sent when it changed ({"type": "mini_view", "key", "data"}).
   card/<account>/<ticker>  the ticker's card and checklist: the desktop's checklist panel (a hidden copy of it, fed
                     the ticker's candles, quote and book), read row by row; the bar over its chart; its Level II
                     with the market makers' signs (the Level II box's own functions)
+  hist/<account>/<ticker>  its volume histogram (the desktop's, on the right of Level II): each day's volume at each
+                    price, from the 1D chart's 1-minute candles (Schwab's and our stream's record), at the finest
+                    step (the phone adds steps up for a bigger one)
 """
 
 import json
@@ -43,6 +46,7 @@ SCAN_FILTERS = (("lookback", "af_lookback", "Look back (days)"), ("gap", "af_gap
                 ("checks", "af_checks", "Min checks (0: all)"))
 NEWS_S = 30                 # a card's news (the desktop's News panel's) read again this often
 NEWS_ROWS = 400             # its newest ones sent (a year)
+HIST_LEVELS = 1500          # a histogram day's price steps at most (a wider day: a bigger finest step)
 SCAN_ROWS = 300            # the ATM scanner's rows sent to the phone (its best ones, as the table shows them)
 CHART_W, CHART_H, CHART_DPR = 390, 500, 2       # the phone's chart: its size in points, drawn at twice the pixels
 CLOSE_ASK_S = 20            # a ticker's last close asked of the server again (no answer yet) after this long
@@ -145,6 +149,8 @@ class MiniViews(QObject):
         self.msettings_of = None    # (the account they're of)
         self.trade_sigs = {}        # ticker -> its ATM trade's orders as last seen (a new / changed one: synced)
         self.news_read = {}         # ticker -> (time read, its News section)
+        self.hist_asked = {}        # ticker -> when its 1-minute candles were asked for the histogram
+        self.hists = {}             # ticker -> (the minutes it was made of, the histogram view)
         self.timer = QTimer(self)
         self.timer.setInterval(TICK_MS)
         self.timer.timeout.connect(self.tick)
@@ -310,6 +316,9 @@ class MiniViews(QObject):
         if what == "card":
             account, _, ticker = account.partition("/")
             return self.card(account, ticker)
+        if what == "hist":
+            account, _, ticker = account.partition("/")
+            return self.histogram(ticker)
         if what == "chart":
             account, ticker, rng = account.split("/")
             return self.chart(account, ticker, rng)
@@ -913,6 +922,37 @@ class MiniViews(QObject):
         w.notify(f"Screenshot (from the Mini App) saved: {path}", 8000)
         w.send_screenshot(img, caption, path, tail=account)
         return f"{ticker}'s screenshot is on its way to the Telegram chat."
+
+    def histogram(self, ticker):
+        """The ticker's volume histogram (the desktop's, otc_histogram): {"days": [{"d" (yyyy-mm-dd), "label"
+        ("Mon 12/8/26"), "base" (its finest step), "v": [[price, Schwab's shares, the recorded shares]]}], oldest
+        first}; {"reading": True} until its 1-minute candles come. Read again every MINUTES_S."""
+        import time
+        from otc_chart import fmt_date
+        from otc_histogram import DAY_NAMES, STEP, volume_at_prices
+        now = time.time()
+        if now - self.hist_asked.get(ticker, 0) > MINUTES_S:
+            self.hist_asked[ticker] = now
+            self.read_minutes(ticker)
+        rows = self.minutes.get(ticker)
+        if rows is None:
+            return {"reading": True}
+        got = self.hists.get(ticker)
+        if got and got[0] is rows:
+            return got[1]
+        days = []
+        for d in sorted({r[7] for r in rows if r[5]}):
+            prices = [p for r in rows if r[7] == d and r[5] for p in (r[2], r[3])]
+            span = (max(prices) - min(prices)) / STEP
+            base = STEP * max(1, -(-int(round(span)) // HIST_LEVELS))     # (ceil: at most HIST_LEVELS steps)
+            bars = volume_at_prices(rows, d, base)
+            days.append({"d": d.isoformat(), "label": f"{DAY_NAMES[d.weekday()]} {fmt_date(d)}", "base": round(base, 6),
+                         "v": [[p, round(v[0], 1), round(v[1], 1)] for p, v in sorted(bars.items()) if v[0] + v[1] > 0]})
+        out = {"days": days}
+        self.hists[ticker] = (rows, out)
+        for t in [t for t in self.hists if t != ticker and now - self.hist_asked.get(t, 0) > 600]:
+            del self.hists[t]       # (tickers no phone shows now)
+        return out
 
     def read_minutes(self, ticker):
         """The ticker's 1-minute candles from Schwab (the desktop's reader, an instance of its own)."""

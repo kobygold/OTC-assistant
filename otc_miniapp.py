@@ -53,7 +53,8 @@ ACT_KINDS = ("button", "cell", "edit", "alert", "scan", "shot", "notes", "qalert
 FREE_KINDS = ("alert", "scan", "shot", "notes", "qalert", "fav")     # (the alerts, the ATM scanner, the screenshot, a favorite's notes:
                                                     # any linked phone; the rest:
                                         # trading allowed)
-VIEWS = ("favs", "trades", "orders", "alerts", "news", "scan")      # (and "card:<TICKER>", "chart:<TICKER>:<RANGE>")
+VIEWS = ("favs", "trades", "orders", "alerts", "news", "scan")      # (and "card:<TICKER>", "chart:<TICKER>:<RANGE>",
+                                                                    # "hist:<TICKER>")
 TICKER = re.compile(r"[A-Z][A-Z0-9.]{0,9}")
 RANGES = ("1D", "1M", "2M", "1Y")       # the phone's chart ranges (the desktop's buttons)
 
@@ -332,6 +333,8 @@ class MiniApp:
                 keys.add(f"{v}/{account}")
             elif v.startswith("card:") and TICKER.fullmatch(v[5:]):      # a ticker's card and checklist
                 keys.add(f"card/{account}/{v[5:]}")
+            elif v.startswith("hist:") and TICKER.fullmatch(v[5:]):      # its volume histogram (Level II tab)
+                keys.add(f"hist/{account}/{v[5:]}")
             elif v.startswith("chart:") and v.count(":") == 2:               # its chart, in a range
                 _, ticker, rng = v.split(":")
                 if TICKER.fullmatch(ticker) and rng in RANGES:
