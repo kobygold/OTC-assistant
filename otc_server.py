@@ -374,7 +374,7 @@ class Server:
         self.leader = False             # the main server (holds the stream); decided at run time
         self.leader_name = ""
         self.leader_address = ""
-        self.term = 0                   # the main server's term: each new main server takes the next one
+        self.term = 0                   # the main server's term: each new main server takes the next one (kept)
         self.state = "starting"         # leader / connected / searching / handing_over
         self.state_since = time.time()
         self.lost = ""                  # the main server that stopped answering
@@ -408,6 +408,7 @@ class Server:
         self.market_log = Path(market_log)
         self.closes = {}            # (ticker, day) -> its market at that day's close (at_close), or None
         self.store = SharedStore(shared_path, log)
+        self.term = self.store.term     # (the last one known: a restart doesn't start over at 1)
         # a client sends its apps the shared data only once it has the main server's (or had it before)
         self.store_ready = not self.cluster_secret or bool(self.store.items)
         self.streaming = False                  # the stream is logged in (a client: connected to the main)
@@ -1099,6 +1100,7 @@ class Server:
     # ------------------------------------------------------------ becoming / leaving the main server ---
     def start_leader(self, term, why):
         self.leader, self.term = True, term
+        self.store.set_term(term)
         self.leader_name, self.leader_address = self.name, self.address
         self.up = None
         self.client = None                      # a new Schwab client, on the token file as it is now
@@ -1187,7 +1189,8 @@ class Server:
                 async with connect(f"ws://{address}", max_size=None, open_timeout=PROBE_TIMEOUT_S, proxy=None) as ws:
                     await ws.send(json.dumps({"type": "hello", "role": "probe", "secret": self.cluster_secret,
                                               "name": self.name, "address": self.address, "proto": PROTO,
-                                              "leader": self.leader, "term": self.term, "store": want_store}))
+                                              "leader": self.leader, "term": self.term, "store": want_store,
+                                              "by_rank": True}))
                     answer = json.loads(await ws.recv())
                     return answer if answer.get("type") == "whois" else None
         except Exception:
@@ -1225,13 +1228,21 @@ class Server:
         # a main server checking on this one: where it is (a computer that looks for it finds it)
         if hello.get("leader") and hello.get("address") and not self.leader:
             self.hints.add(str(hello["address"]))
-        # two main servers at once: the higher term stays (the same term: the higher priority)
+        # two main servers at once: the one first in the priority order stays (the same place: the higher
+        # term); this one's data isn't lost - it's merged into the other's when it follows it (on_up_welcome).
+        # (an older computer decides by the term only: so does this one with it, or both would stay)
         other = str(hello.get("name", ""))
-        if self.leader and hello.get("leader") and (
-                hello.get("term", 0) > self.term or
-                (hello.get("term", 0) == self.term and self.rank_of(other) < self.rank_of(self.name))):
+        if self.leader and hello.get("leader") and self.other_stays(other, hello.get("term", 0),
+                                                                    bool(hello.get("by_rank"))):
             asyncio.create_task(self.stop_leader(f"{other} is the main server too (term {hello.get('term')}): "
                                                  f"it stays, this one steps down"))
+
+    def other_stays(self, other, term, by_rank=True):
+        """Of two main servers, the other one stays (this one steps down)."""
+        mine, its = self.rank_of(self.name), self.rank_of(other)
+        if by_rank and its != mine:
+            return its < mine
+        return term > self.term or (term == self.term and its < mine)
 
     async def watch_loop(self):
         """(main server) The heartbeat to the clients, and now and then a look for another main server."""
@@ -1250,13 +1261,14 @@ class Server:
                     asyncio.create_task(self.probe(address))     # its answer is handled there
 
     async def take_best_store(self, answers):
-        """Before taking over: the newest copy of the shared data among the computers that answered."""
+        """Before taking over: the newest copy of the shared data among the computers that answered,
+        merged into this one's (each item's newer change kept: this one's newer ones aren't lost)."""
         best = max(answers.values(), key=lambda a: a.get("rev", 0), default=None)
         if best and best.get("rev", 0) > self.store.rev:
             full = await self.probe(best["address"], want_store=True)
             if full and full.get("store"):
-                self.store.replace(full["store"])
-                log(f"Took the newer shared data of {best['name']} (revision {self.store.rev})")
+                taken = self.store.merge(full["store"], skip={COMPUTERS_KEY})
+                log(f"Took {len(taken)} newer item(s) of {best['name']}'s shared data (revision {self.store.rev})")
 
     async def cluster_loop(self):
         """(not the main server) Finds the main server and follows it; becomes it when it should."""
@@ -1286,7 +1298,7 @@ class Server:
             answers = await self.probe_all()
             leaders = [a for a in answers.values() if a.get("role") == "leader"]
             if leaders:
-                return max(leaders, key=lambda a: (a.get("term", 0), -self.rank_of(a["name"])))
+                return min(leaders, key=lambda a: (self.rank_of(a["name"]), -a.get("term", 0)))
             if self.can_lead():
                 order = [c.get("name") for c in self.computer_list()
                          if c.get("name") != lost and (c.get("name") == self.name or c.get("name") in answers)]
@@ -1323,6 +1335,7 @@ class Server:
                     raise RuntimeError(f"unexpected answer {welcome.get('type')}")
                 self.up = Conn(ws, peer=True, name=welcome.get("leader", name))
                 self.term = max(self.term, int(welcome.get("term") or 0))
+                self.store.set_term(self.term)
                 writer = asyncio.create_task(self.up.writer())
                 self.last_heard = time.time()
                 watchdog = asyncio.create_task(self.watchdog(ws))
@@ -1397,7 +1410,9 @@ class Server:
         if msg.get("token"):
             self.write_token(msg["token"])
         if msg.get("store"):
-            self.store.replace(msg["store"])
+            taken = self.store.merge(msg["store"], skip={COMPUTERS_KEY})
+            if taken:
+                log(f"Took {len(taken)} newer item(s) of {msg.get('from')}'s shared data")
             self.broadcast({"type": "store", "store": self.store.snapshot()})
         self.start_leader(int(msg.get("term") or self.term + 1), f": {msg.get('from')} handed it over")
 
@@ -1465,9 +1480,7 @@ class Server:
         if w.get("token"):
             self.take_token(w["token"])
         if w.get("store") is not None:
-            self.store.replace(w["store"])
-            self.store_ready = True
-            self.broadcast({"type": "store", "store": self.store.snapshot()})
+            self.take_leader_store(w["store"])
         self.streaming = True
         self.set_activity(bool(w.get("activity")))
         if w.get("login_needed"):
@@ -1486,6 +1499,29 @@ class Server:
         if self.history_task is not None:
             self.history_task.cancel()
         self.history_task = asyncio.create_task(self.catch_up())
+
+    def take_leader_store(self, store):
+        """(client, just connected) The main server's copy of the shared data - and this one's items changed
+        after its (this computer was a main server too, cut off from it, or a client of one): kept and sent
+        to it as changes, so they aren't lost. The apps get them at once (at the main server's versions)."""
+        theirs = dict(store.get("items") or {})
+        mine = self.store.newer_than(theirs, skip={COMPUTERS_KEY})
+        self.store.replace(store)
+        for k, item in mine.items():
+            self.store.items[k] = {"v": int((theirs.get(k) or {}).get("v") or 0), "data": item.get("data"),
+                                   "t": item.get("t")}
+        if mine:
+            self.store.save()
+        self.store_ready = True
+        self.broadcast({"type": "store", "store": self.store.snapshot()})
+        for k, item in mine.items():
+            cid = f"{self.name}-merge-{uuid.uuid4().hex}"
+            self.up.put({"type": "change", "id": cid, "key": k, "base": self.store.items[k]["v"],
+                         "data": item.get("data"), "by": "merge", "from": f"{self.name} {self.version}"})
+        if mine:
+            keys = sorted(mine)
+            self.event(f"Sent the main server {self.leader_name} {len(mine)} item(s) of the shared data changed "
+                       f"here after its copy: " + ", ".join(keys[:8]) + (" ..." if len(keys) > 8 else ""))
 
     def on_up_message(self, m):
         kind = m.get("type")

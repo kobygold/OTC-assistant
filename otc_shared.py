@@ -15,6 +15,11 @@ old copy never overwrites someone else's newer one; it is refused, and the asker
 item. Versions only go up (a deleted item keeps its version, data None), so "changed and changed
 back" is never taken for unchanged (the ABA case). Each change has an id: one sent twice is done once.
 Every applied change gets the next revision number; the whole is saved to shared.json.
+
+Each change is stamped with the time it was made (t). When two copies meet (two main servers after the
+computers lost each other, a handover, a new main server), they're merged item by item: each item's
+newer change (newer(): the later t, else the higher version) is kept, so nothing changed on either side
+is lost (a deletion is a change too). The main server's term is kept in the file as well.
 """
 
 import json
@@ -24,16 +29,30 @@ from pathlib import Path
 KEEP_RESULTS = 1000         # the answers to the last changes, for a change sent again
 
 
+def newer(mine, theirs):
+    """Item mine was changed after item theirs: the later change time when both have one (made by v2.7.367+),
+    else the higher version (a copy only gets ahead in versions by changes the other didn't see)."""
+    if not isinstance(mine, dict):
+        return False
+    if not isinstance(theirs, dict):
+        return mine.get("data") is not None
+    if mine.get("t") and theirs.get("t"):
+        return float(mine["t"]) > float(theirs["t"])
+    return int(mine.get("v") or 0) > int(theirs.get("v") or 0)
+
+
 class SharedStore:
     def __init__(self, path: Path, log=lambda text: None):
         self.path = Path(path)
         self.log = log
         self.rev = 0
-        self.items = {}         # key -> {"v": version, "data": ... or None (deleted)}
+        self.term = 0           # the last main server's term this computer knew (kept across restarts)
+        self.items = {}         # key -> {"v": version, "data": ... or None (deleted), "t": when changed}
         self.results = {}       # change id -> its answer
         try:
             saved = json.loads(self.path.read_text(encoding="utf-8"))
             self.rev = int(saved.get("rev", 0))
+            self.term = int(saved.get("term", 0))
             self.items = saved.get("items", {})
         except FileNotFoundError:
             pass
@@ -61,10 +80,10 @@ class SharedStore:
                       "why": "changed meanwhile"}
         else:
             self.rev += 1
-            item = {"v": item["v"] + 1, "data": change.get("data")}
+            item = {"v": item["v"] + 1, "data": change.get("data"), "t": round(time.time(), 3)}
             self.items[key] = item
             answer = {"type": "changed", "id": cid, "key": key, "v": item["v"], "data": item["data"],
-                      "rev": self.rev, "by": change.get("by", "")}
+                      "t": item["t"], "rev": self.rev, "by": change.get("by", "")}
             self.save()
         self.results[cid] = answer
         if len(self.results) > KEEP_RESULTS:
@@ -78,13 +97,41 @@ class SharedStore:
         self.items = dict(snapshot.get("items") or {})
         self.save()
 
+    def newer_than(self, other, skip=()):
+        """{key: item} of this copy's items changed after the other copy's (other: a snapshot's items)."""
+        return {k: item for k, item in self.items.items() if k not in skip and newer(item, other.get(k))}
+
+    def merge(self, snapshot, skip=()):
+        """(a computer becoming the main server) Another copy's items that are newer than this one's,
+        taken in (this one's newer ones kept): the keys taken. A taken item's version goes past both."""
+        theirs = dict(snapshot.get("items") or {})
+        taken = []
+        for k, item in theirs.items():
+            mine = self.items.get(k)
+            if k in skip or not isinstance(item, dict) or not newer(item, mine):
+                continue
+            v = max(int(item.get("v") or 0), int((mine or {}).get("v") or 0) + (1 if mine else 0))
+            self.items[k] = dict(item, v=v)
+            taken.append(k)
+        self.rev = max(self.rev, int(snapshot.get("rev") or 0)) + (1 if taken else 0)
+        if taken:
+            self.save()
+        return taken
+
+    def set_term(self, term):
+        if term != self.term:
+            self.term = term
+            self.save()
+
     def take(self, changed):
         """(a client) A change the main server applied."""
         self.items[changed["key"]] = {"v": changed["v"], "data": changed["data"]}
+        if changed.get("t"):
+            self.items[changed["key"]]["t"] = changed["t"]
         self.rev = max(self.rev, int(changed.get("rev") or 0))
         self.save()
 
     def save(self):
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"rev": self.rev, "items": self.items}, separators=(",", ":")), encoding="utf-8")
+        tmp.write_text(json.dumps({"rev": self.rev, "term": self.term, "items": self.items}, separators=(",", ":")), encoding="utf-8")
         tmp.replace(self.path)

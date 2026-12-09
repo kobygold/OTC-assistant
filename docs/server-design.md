@@ -201,14 +201,16 @@ Every message carries the leader's `term` (9.); a message of an older term is ig
 2. **Who takes over**: the highest-priority server still running. Each server waits
    `(its place among the remaining) x 3 s`, then checks whether a higher one is alive or already
    announced itself; only if none did, it becomes the leader.
-3. **Becoming the leader**: term + 1; takes the highest shared-data copy (4.7); opens the Schwab
+3. **Becoming the leader**: term + 1 (the term is kept in shared.json: a restart doesn't start over);
+   merges in the highest shared-data copy (4.7: each item's later change kept); opens the Schwab
    stream; subscribes all tracked and wanted tickers; reads orders and positions once (the events
    missed meanwhile); sends `i_am_leader`. The others connect and get `welcome`.
-4. **The higher term always wins**: a leader that hears of a higher term closes its stream and
-   becomes a follower.
+4. **The priority order wins**: of two leaders, the one first in the computers' list stays (the same
+   place, or a computer older than v2.7.367: the higher term); the other closes its stream and becomes
+   a follower. Its data isn't replaced: what it changed after the leader's copy is sent as changes.
 5. **Two leaders at once** can happen only if computers lose sight of each other while each still
    reaches Schwab. Schwab allows one stream per login, so one loses it; when they see each other
-   again, the lower term steps down. To be tested first: what Schwab does to the first stream when a
+   again, the lower priority steps down, and the two copies are merged (nothing is lost). To be tested first: what Schwab does to the first stream when a
    second one logs in.
 
 ## 10. Take-back: a higher-priority computer returns

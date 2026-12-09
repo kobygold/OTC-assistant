@@ -99,7 +99,9 @@ any more (only while it is offline).
   the main server also checks every 10 s on the computers of the list and on the address in its own
   **Main server** setting, and a computer looking for the main server learns where it is from that.
 - **Two main servers at once** (only if computers lost sight of each other): when they see each other
-  again, the newer one (higher term, shown on the Computers tab) stays and the other steps down.
+  again, the one first in the computers' priority order stays and the other steps down. Nothing
+  changed on either side meanwhile is lost: the shared data is merged item by item (each item's
+  later change kept) - the one stepping down sends the main server what it changed after its copy.
 - A computer that never had the Schwab keys and login (a client that never connected) can't become
   the main server.
 
