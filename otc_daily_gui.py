@@ -42,7 +42,7 @@ from PyQt6.QtGui import (
     QBrush, QColor, QCursor, QDesktopServices, QKeySequence, QShortcut, QFont, QFontDatabase, QFontMetrics, QIcon, QPainter, QPalette, QPen, QPixmap, QPolygonF,
     QImage, QTextDocumentFragment, QValidator,
 )
-from PyQt6.QtWidgets import (
+from PyQt6.QtWidgets import (QProgressDialog, 
     QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QComboBox, QCompleter, QDialog,
     QDoubleSpinBox, QFileDialog, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView,
     QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QScrollArea, QSizePolicy,
@@ -72,7 +72,7 @@ from otc_update import Updater
 from otc_server_link import ServerLink, SharedData, set_link
 
 APP_NAME = "OTC Assistant"
-APP_VERSION = "2.7.367"
+APP_VERSION = "2.7.368"
 
 APP_DIR = Path(__file__).resolve().parent
 ORDER_LOG = APP_DIR / "order_log.txt"   # the Monitor tab's Order Log, kept between runs (this computer's)
@@ -6505,6 +6505,64 @@ class MainWindow(QMainWindow):
             QProcess.startDetached(sys.executable, [str(APP_DIR / "otc_daily_gui.py")], str(APP_DIR))
 
 
+STARTUP_CHECK_S = 20                    # the launch's look at GitHub: longer (no connection?), the app starts
+
+
+def wait_busy(text, fn, limit=None):
+    """fn() in a thread while a small "busy" window shows text: its answer (None: still running after limit s)."""
+    out = {}
+    t = threading.Thread(target=lambda: out.setdefault("r", fn()), name="startup", daemon=True)
+    t.start()
+    box = QProgressDialog(text, None, 0, 0)
+    box.setWindowTitle(APP_NAME)
+    box.setMinimumDuration(0)
+    box.show()
+    start = time.time()
+    while t.is_alive() and (limit is None or time.time() - start < limit):
+        QApplication.processEvents()
+        t.join(0.05)
+    box.close()
+    return out.get("r")
+
+
+def startup_version_gate():
+    """At launch, before anything connects (the server, Schwab, the main server and the other computers):
+    GitHub looked at. A copy behind it doesn't start until it's updated (an old copy that takes part can
+    lose the shared data, e.g. two main servers deciding by an old rule): Update (then a restart) or Quit.
+    Can't tell (no connection, no git, not a clone, GitHub too slow): it starts - its error said in the
+    status bar (the "error" of the answer). True: start."""
+    from otc_update import Updater
+    up = Updater()
+    r = wait_busy("Checking for a newer version...", lambda: up._safe(up._check), STARTUP_CHECK_S)
+    if r is None:
+        return True, f"Couldn't check for a newer version (GitHub didn't answer in {STARTUP_CHECK_S} s)"
+    if r.get("error"):
+        return True, "Couldn't check for a newer version: " + " ".join(r["error"].split())[:200]
+    if not r.get("behind"):
+        return True, ""
+    why = (f"Version {r.get('version', '?')} is on GitHub, and this copy is {APP_VERSION}.\n\nAn older version "
+           f"doesn't connect to anything (Schwab, the main server, the other computers) until it's updated.")
+    if r.get("ahead"):
+        QMessageBox.critical(None, "Update needed", why + f"\n\nThis copy has changes of its own too ({r['ahead']}), "
+                             "so it can't update itself: update it with git by hand, then start it again.")
+        return False, ""
+    changes = "\n".join(f"  • {line}" for line in r.get("log") or [])
+    box = QMessageBox(QMessageBox.Icon.Warning, "Update needed",
+                      why + (f"\n\nWhat's new:\n{changes}" if changes else ""))
+    update = box.addButton("Update and start", QMessageBox.ButtonRole.AcceptRole)
+    box.addButton("Quit", QMessageBox.ButtonRole.RejectRole)
+    box.setDefaultButton(update)
+    box.exec()
+    if box.clickedButton() is not update:
+        return False, ""
+    done = wait_busy(f"Updating to {r.get('version', '?')}...", lambda: up._safe(up._update))
+    if done.get("error"):
+        QMessageBox.critical(None, "Update failed", done["error"][-1500:])
+        return False, ""
+    QProcess.startDetached(sys.executable, [str(APP_DIR / "otc_daily_gui.py")], str(APP_DIR))
+    return False, ""
+
+
 def install_error_log():
     """Unexpected errors are saved to error_log.txt and shown in a message box,
     since there is no console window when the app is started from the .bat file."""
@@ -6542,8 +6600,13 @@ def main():
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(APP_VERSION)
     app.setWindowIcon(QIcon(str(ICON_PATH)))
+    go, note = startup_version_gate()
+    if not go:
+        sys.exit(0)
     win = MainWindow()
     win.show()
+    if note:
+        win.notify(note, 15000)
     sys.exit(app.exec())
 
 
