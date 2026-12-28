@@ -13,7 +13,7 @@ import math
 
 from PyQt6.QtCore import QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont
-from PyQt6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QPushButton, QStyledItemDelegate,
+from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QHBoxLayout, QHeaderView, QLabel, QPushButton, QStyledItemDelegate,
                              QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from otc_chart import RECORDED, fmt_date, fmt_volume
@@ -114,6 +114,7 @@ class PriceDelegate(QStyledItemDelegate):
 
 class HistogramTable(QWidget):
     collapsed_changed = pyqtSignal(bool)      # folded (» / «): saved, Level II's tables wider
+    condensed_changed = pyqtSignal(bool)      # Condense ticked / unticked by hand: saved
     """◀ the day ▶ and the price step - / + beside the table (Price | Volume, the shares written in it); set_rows() gives it the 1D
     chart's minutes of a ticker (all the days read: the newest shown at first), set_quote() the Bid / Ask / Last."""
 
@@ -164,6 +165,16 @@ class HistogramTable(QWidget):
         button("+", f"A larger price step (by {STEP:.4f})", lambda: self.change_step(1))
         self.step_label = label("The price step: each row's prices")
         self.less_btn = button("−", f"A smaller price step (by {STEP:.4f})", lambda: self.change_step(-1))
+        col.addSpacing(10)
+        # Condense: only the prices that traded that day (and the Bid's, the Ask's and the last price's rows)
+        self.condensed = False
+        tip = "Condense: hide the prices nothing traded at that day (the Bid's, Ask's and last price's rows stay)"
+        cond_label = label(tip)
+        cond_label.setText("Condense")
+        self.condense_box = QCheckBox()
+        self.condense_box.setToolTip(tip)
+        self.condense_box.toggled.connect(lambda on: self.set_condensed(on, by_hand=True))
+        col.addWidget(self.condense_box, 0, Qt.AlignmentFlag.AlignHCenter)
         col.addStretch(1)
         self.folding = [w for w in (col.itemAt(k).widget() for k in range(col.count()))
                         if w is not None and w is not self.fold_btn]       # (hidden when folded)
@@ -205,6 +216,21 @@ class HistogramTable(QWidget):
                                  "Fold the histogram (Level II's tables get its room)")
         if by_hand:
             self.collapsed_changed.emit(self.collapsed)
+
+    def set_condensed(self, on, by_hand=False):
+        """Condensed: only the rows of the prices traded that day, the Bid's, the Ask's and the last price's."""
+        on = bool(on)
+        if self.condense_box.isChecked() != on:     # (set from here: not as by hand)
+            self.condense_box.blockSignals(True)
+            self.condense_box.setChecked(on)
+            self.condense_box.blockSignals(False)
+        if on == self.condensed:
+            return
+        self.condensed = on
+        self.shown = None           # (scrolled to the Bid / Ask again: the rows moved)
+        self.show_now()
+        if by_hand:
+            self.condensed_changed.emit(on)
 
     def set_rows(self, ticker, rows, message=""):
         """The ticker's minutes (the 1D chart's rows). A new ticker starts at its newest day; the same one keeps
@@ -271,6 +297,9 @@ class HistogramTable(QWidget):
         steps = [round(hi - k * self.step, 6) for k in range(n)]
         top = max((sum(v) for v in bars.values()), default=0.0) or 1.0
         last = bucket(self.last, self.step) if today and self.last else None
+        if self.condensed:      # (Condense: the prices nothing traded at, gone - but the Bid's, Ask's and last's)
+            steps = [s for s in steps if sum(bars.get(s, (0.0, 0.0))) > 0 or s in marks or s == last]
+            n = len(steps)
         decimals = max(4, -int(math.floor(math.log10(self.step) + 1e-9)))
         first = (self.ticker, self.day, self.step) != self.shown
         t.setUpdatesEnabled(False)
