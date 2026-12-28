@@ -38,7 +38,8 @@ from PyQt6.QtGui import (
     QColor, QDesktopServices, QFont, QFontMetrics, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap, QTextDocument,
 )
 from PyQt6.QtWidgets import (
-    QAbstractItemView, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QMessageBox, QPushButton,
+    QAbstractItemView, QApplication, QDialog, QDialogButtonBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox,
+    QPushButton,
     QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -166,6 +167,51 @@ def write_token(token_path: Path):
         tmp.write_text(json.dumps(token), encoding="utf-8")
         tmp.replace(token_path)
     return write
+
+
+def ask_login_url(parent):
+    """The address the browser ended on after Schwab's login: (text, ok). Paste & Enter: the clipboard's, taken at
+    once (the code in it runs out after about 30 seconds)."""
+    dlg = QDialog(parent)
+    dlg.setWindowTitle("Log in to Schwab")
+    lay = QVBoxLayout(dlg)
+    lay.addWidget(QLabel(
+        "A Schwab login page opened in your browser.\n\n"
+        "1. Log in with your regular Schwab brokerage login.\n"
+        "2. Select your accounts and click Allow.\n"
+        "3. The browser ends on a page that can't be reached (127.0.0.1). That's expected.\n"
+        "4. Copy the FULL address from the address bar, then click Paste & Enter\n"
+        "    (or paste it here and click OK).\n\n"
+        "Do it quickly: the code in the address runs out after about 30 seconds."))
+    box = QLineEdit()
+    box.setPlaceholderText("https://127.0.0.1/?code=...")
+    box.setMinimumWidth(460)
+    lay.addWidget(box)
+    note = QLabel("")
+    note.setStyleSheet("color: #ff8a80;")
+    note.setWordWrap(True)
+    note.hide()
+    lay.addWidget(note)
+    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+    paste = buttons.addButton("Paste && Enter", QDialogButtonBox.ButtonRole.ActionRole)
+
+    def paste_enter():
+        text = (QApplication.clipboard().text() or "").strip()
+        if "code=" not in text:
+            note.setText("The clipboard doesn't hold the address the browser ended on (https://127.0.0.1/?code=...): "
+                         "copy it again.")
+            note.show()
+            return
+        box.setText(text)
+        dlg.accept()
+    paste.clicked.connect(paste_enter)
+    buttons.accepted.connect(dlg.accept)
+    buttons.rejected.connect(dlg.reject)
+    lay.addWidget(buttons)
+    paste.setDefault(True)
+    paste.setFocus()
+    ok = dlg.exec() == QDialog.DialogCode.Accepted
+    return box.text(), ok
 
 
 class ServerFeed(QObject):
@@ -737,14 +783,7 @@ class Level2Panel(QWidget):
             return
         ctx = get_auth_context(key, callback)
         QDesktopServices.openUrl(QUrl(ctx.authorization_url))
-        url, ok = QInputDialog.getText(
-            self, "Log in to Schwab",
-            "A Schwab login page opened in your browser.\n\n"
-            "1. Log in with your regular Schwab brokerage login.\n"
-            "2. Select your accounts and click Allow.\n"
-            "3. The browser ends on a page that can't be reached (127.0.0.1). That's expected.\n"
-            "4. Copy the FULL address from the address bar, paste it here and click OK.\n\n"
-            "Do it quickly: the code in the address runs out after about 30 seconds.")
+        url, ok = ask_login_url(self)
         url = url.strip()
         if not ok or not url:
             return
