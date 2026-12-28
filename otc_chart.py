@@ -255,6 +255,8 @@ class CandleChart(DrawingsMixin, QWidget):
         # ticker -> the open orders, drawn as lines as in thinkorswim: [{"key", "side" ("BUY" or
         # "SELL"), "shares", "price", "atm" (an ATM trade's, else another Schwab order)}]
         self.order_lines = None
+        self.bought_line = None         # ticker -> {"price", "shares"} or None: what the stocks owned cost (a share)
+        self.show_bought = True         # (the Bought price checkbox)
         self._order_tags = []       # (the x's rect, key, the tag's rect, tooltip) as last drawn
         self.order_drag = None      # a tag being dragged: {"key", "price" (its own), "to" (now)}
         # the price / volume alerts of the ticker (the app gives them): [{"key", "field", "cond", "value",
@@ -702,6 +704,7 @@ class CandleChart(DrawingsMixin, QWidget):
         self._draw_drawings(p, price)          # the trendlines, price levels, notes...
         if self.intraday and self.show_ask_lines and legend:
             self._draw_ask_legend(p, price, *legend)      # (over the Hi / Lo markers)
+        self._draw_bought(p, price, py)
         self._draw_orders(p, price, py, orders)
         self._draw_alerts(p, price, py, vol, vy)
 
@@ -1223,6 +1226,24 @@ class CandleChart(DrawingsMixin, QWidget):
         for r, pairs in enumerate(self._vol_header_rows()):
             self._boxes(p, vol.left() + 3, vol.top() + 3 + r * (VOL_HEADER_H - 3), VOL_HEADER_H - 6,
                         [item for k in pairs for item in items[2 * k:2 * k + 2]], gap=0)
+
+    def _draw_bought(self, p, price, py):
+        """The price the stocks owned were bought at (the buys' average, weighted by their shares): a light blue
+        line across the chart (the unchanged candles' color) and its price on the right axis. Not when it's off
+        the scale (it doesn't stretch it)."""
+        got = self.bought_line(self.ticker) if self.show_bought and self.bought_line and self.ticker else None
+        if not got or not got.get("price"):
+            return
+        y = round(py(got["price"])) + 0.5
+        if not price.top() + 1 < y < price.bottom() - 1:
+            return
+        p.setPen(QPen(NEUTRAL, 1))
+        p.drawLine(QPointF(price.left() + 1, y), QPointF(price.right() - 1, y))
+        # (an average has more digits than a price: up to 5 decimals - 0.01563 -, never fewer than the axis' 4)
+        text = f"{got['price']:.5f}".rstrip("0")
+        text = text + "0" * max(0, 4 - len(text.partition(".")[2]))
+        self._axis_tag(p, price.right() + 1, y, text, NEUTRAL.darker(260), QColor("#ffffff"),
+                       bold=True, arrow="axis", outline=NEUTRAL)
 
     def _draw_orders(self, p, price, py, orders):
         """Each open order: a line at its price across the chart, and a tag on it as in thinkorswim,

@@ -841,6 +841,8 @@ class MiniViews(QObject):
         chart.show_last_tags = chart.show_last_tags and "p" not in hide
         chart.show_bounce_labels = "b" not in hide
         chart.show_order_labels = "o" not in hide
+        atm = w.checklist.atm       # (the bought price: the phone's account's)
+        chart.bought_line = lambda t, a=account: atm.chart_bought(t, a)
         risk = ticker_risk(ticker)
         chart.set_risk(w.risk_icons[risk[0]], risk[1]) if risk else chart.set_risk()
         if time.time() - c["read"] > (MINUTES_S if rng == "1D" else CANDLES_S):
