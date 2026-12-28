@@ -359,6 +359,8 @@ button:disabled { opacity: 0.6; }
 .hgCtl button { min-width: 30px; height: 28px; padding: 0 6px; border-radius: 7px; border: 1px solid #2c3136;
   background: #1d2125; color: #e6e9ec; font-size: 15px; }
 .hgCtl button:disabled { opacity: .35; }
+.hgCtl button.hgCond { margin-left: 4px; }
+.hgCtl button.hgCond.on { border-color: var(--gold); color: var(--gold); }
 .hgDay, .hgStep { font-size: 13.5px; color: var(--text); font-variant-numeric: tabular-nums; }
 .hgStep { margin: 0 2px; }
 .hgDay { margin: 0 2px; white-space: nowrap; }

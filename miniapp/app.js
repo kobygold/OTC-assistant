@@ -443,6 +443,9 @@ function renderHist(view, card) {
   const lo = Math.min(...keys), hi = Math.max(...keys);
   let steps = [];
   for (let k = hi; k >= lo; k -= stepU) steps.push(k);
+  // Condense (kept on the phone): the prices nothing traded at that day gone - the Bid's, Ask's and last price's stay
+  const condensed = localGet("hgCondense") === "1";
+  if (condensed) steps = steps.filter(k => { const v = bars.get(k); return (v && v[0] + v[1] > 0) || marks.has(k) || k === last; });
   // (too many rows: those around the Bid / Ask - else the most traded - shown)
   let cut = "";
   if (steps.length > HG_MAX_ROWS) {
@@ -465,7 +468,8 @@ function renderHist(view, card) {
   }).join("");
   const mid = `<span class="hgCtl"><button data-hgday="-1"${i > 0 ? "" : " disabled"}>◀</button><span class="hgDay" data-tip="${esc(fv(total) + " shares that day" + (rec ? ` (${fv(rec)} from our stream's record)` : ""))}">${esc(day.label)}</span>` +
     `<button data-hgday="1"${i < days.length - 1 ? "" : " disabled"}>▶</button>` +
-    `<button data-hgstep="-1"${S.hg.k > 1 ? "" : " disabled"}>−</button><span class="hgStep">${(stepU * HG_UNIT).toFixed(dec)}</span><button data-hgstep="1">+</button></span>`;
+    `<button data-hgstep="-1"${S.hg.k > 1 ? "" : " disabled"}>−</button><span class="hgStep">${(stepU * HG_UNIT).toFixed(dec)}</span><button data-hgstep="1">+</button>` +
+    `<button data-hgcond="1" class="hgCond${condensed ? " on" : ""}">Condense</button></span>`;
   return head(mid) + `<div class="hgRows">${rows}</div>` + (cut ? `<div class="dim hgNote">${esc(cut)}</div>` : "") + `</div>`;
 }
 // the desktop Level II's quote bar: the last price (and its change from yesterday's close), the bid and the ask,
@@ -1279,7 +1283,7 @@ function setup() {
   });
   for (const ev of ["pointerup", "pointercancel"]) document.addEventListener(ev, stepHoldEnd);
   document.addEventListener("click", (e) => {
-    const t = e.target.closest("[data-login],[data-ctag],[data-hgday],[data-hgstep],[data-nf],[data-nr],[data-nall],[data-nweb],[data-favstar],[data-favset],[data-favrm],[data-qaok],[data-qano],[data-qastep],[data-qaset],[data-fills],[data-shot],[data-online],[data-sfstep],[data-scanfilters],[data-scanf],[data-favseg],[data-scan],[data-scantk],[data-news],[data-accts],[data-dlg],[data-op],[data-check],[data-choice],[data-mark],[data-edtool],[data-addalert],[data-alert],[data-alertdo],[data-act],[data-cell],[data-limit],[data-seg],[data-show],[data-showall],[data-tab],[data-range],[data-open],[data-ticker],[data-soon],[data-tip],[data-acct],#sheet");
+    const t = e.target.closest("[data-login],[data-ctag],[data-hgcond],[data-hgday],[data-hgstep],[data-nf],[data-nr],[data-nall],[data-nweb],[data-favstar],[data-favset],[data-favrm],[data-qaok],[data-qano],[data-qastep],[data-qaset],[data-fills],[data-shot],[data-online],[data-sfstep],[data-scanfilters],[data-scanf],[data-favseg],[data-scan],[data-scantk],[data-news],[data-accts],[data-dlg],[data-op],[data-check],[data-choice],[data-mark],[data-edtool],[data-addalert],[data-alert],[data-alertdo],[data-act],[data-cell],[data-limit],[data-seg],[data-show],[data-showall],[data-tab],[data-range],[data-open],[data-ticker],[data-soon],[data-tip],[data-acct],#sheet");
     if (!t) return;
     if (t.dataset.login) { onLoginTap(t); return; }
     if (t.dataset.dlg === "close" && S.edit) { S.edit = null; S.act = null; sheet(""); return; }
@@ -1325,6 +1329,7 @@ function setup() {
       if (days[i]) { S.hg.d = days[i].d; render(); }
       return;
     }
+    if (t.dataset.hgcond) { localSet("hgCondense", localGet("hgCondense") === "1" ? "0" : "1"); render(); return; }
     if (t.dataset.hgstep != null && S.hg) { S.hg.k = Math.max(1, S.hg.k + Number(t.dataset.hgstep)); render(); return; }
     if (t.dataset.nr != null) { S.nw = Object.assign(S.nw || { f: 0 }, { d: Number(t.dataset.nr) }); render(); return; }
     if (t.dataset.nall) { S.nw = Object.assign(S.nw || { f: 0, d: 365 }, { all: !(S.nw && S.nw.all) }); render(); return; }
