@@ -812,10 +812,11 @@ It lasts 7 days from now. The stream starts over with it.</div>` +
     `2. Log in, select your accounts and tap Allow.
 3. The browser ends on a page that can't be reached (127.0.0.1): that's ` +
     `expected. Copy its whole address.
-4. Come back here, paste it below and tap <b>Renew</b>, quickly: its code lasts about 30 seconds.</div>` +
+4. Come back here and tap <b>Paste</b>: it's sent at once (or paste it in the box and tap <b>Renew</b>). Be quick: its code lasts about 30 seconds.</div>` +
     (L.why ? `<div class="msg error">${esc(L.why)}</div>` : "") +
     `<div class="dlgBtns"><button style="background:#1f6feb" data-login="open"${L.url ? "" : " disabled"}>${L.url ? "Open Schwab login" : "Getting the login page…"}</button></div>` +
-    `<input class="dlgIn loginIn" id="loginUrl" placeholder="https://127.0.0.1/?code=…" autocomplete="off" autocapitalize="off" spellcheck="false">` +
+    `<div class="loginRow"><input class="dlgIn loginIn" id="loginUrl" placeholder="https://127.0.0.1/?code=…" autocomplete="off" autocapitalize="off" spellcheck="false">` +
+    `<button class="loginPaste" data-login="paste"${L.busy ? " disabled" : ""}>Paste</button></div>` +
     `<div class="dlgBtns"><button style="background:#1c8a3e" data-login="finish"${L.busy ? " disabled" : ""}>${L.busy ? "Renewing…" : "Renew"}</button>` +
     `<button class="dlgCancel" data-login="close">Close</button></div>`);
   const box = document.getElementById("loginUrl");
@@ -826,6 +827,7 @@ function onLoginTap(t) {
   if (what === "start") { loginStart(); return; }
   if (!L || what === "close") { S.login = null; sheet(""); return; }
   if (what === "open" && L.url) { if (TG && TG.openLink) TG.openLink(L.url); else window.open(L.url, "_blank"); return; }
+  if (what === "paste" && !L.busy) { loginPaste(); return; }
   if (what === "finish" && !L.busy) {
     const url = ((document.getElementById("loginUrl") || {}).value || "").trim();
     if (!url) { L.why = "Paste the address the browser ended on first."; showLogin(); return; }
@@ -834,6 +836,34 @@ function onLoginTap(t) {
     ws.send(JSON.stringify({ t: "login", do: "finish", url }));
     showLogin();
   }
+}
+// Paste: the address copied in the browser, from the clipboard (the browser's own reading - iPhone asks to allow it -,
+// else Telegram's), put in the box and sent at once (its code lasts about 30 seconds). Neither allowed: the box
+// is focused, for a long press → Paste.
+async function loginPaste() {
+  const L = S.login, box = document.getElementById("loginUrl");
+  let text = null;
+  try { if (navigator.clipboard && navigator.clipboard.readText) text = await navigator.clipboard.readText(); } catch (e) { /* (not allowed here) */ }
+  if (!text && TG && TG.readTextFromClipboard) {
+    text = await new Promise(done => {
+      const timer = setTimeout(() => done(null), 1500);
+      try { TG.readTextFromClipboard(t => { clearTimeout(timer); done(t || null); }); } catch (e) { clearTimeout(timer); done(null); }
+    });
+  }
+  if (!L || S.login !== L) return;
+  text = (text || "").trim();
+  if (!text) {
+    L.why = "The phone didn't let the app read the clipboard: long-press the box below, choose Paste, then tap Renew.";
+    showLogin();
+    const b = document.getElementById("loginUrl"); if (b) b.focus();
+    return;
+  }
+  if (box) box.value = text;
+  if (!/code=/.test(text)) {
+    L.why = "The clipboard doesn't hold the address the browser ended on (https://127.0.0.1/?code=...): copy it again.";
+    showLogin(); return;
+  }
+  onLoginTap({ dataset: { login: "finish" } });      // (sent at once: the code runs out fast)
 }
 function onLogin(m) {
   const L = S.login;
