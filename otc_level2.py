@@ -43,6 +43,7 @@ from PyQt6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
+from otc_shared import read_json_file, replace_file
 from otc_chart import GOLD, HELD, HELD_LEVELS, LEVEL_COLORS, fmt_price
 from otc_recorder import RELOAD_DAYS, find_reloads, in_session, last_close
 
@@ -142,16 +143,16 @@ def tos_price(v, sign=False) -> str:
 def token_created(token_path: Path):
     """When the browser login was made (time.time() seconds), or None without a usable token file."""
     try:
-        return float(json.loads(token_path.read_text(encoding="utf-8"))["creation_timestamp"])
-    except (FileNotFoundError, ValueError, KeyError, TypeError):
+        return float(read_json_file(token_path)["creation_timestamp"])
+    except (OSError, ValueError, KeyError, TypeError):
         return None
 
 
 def token_age_days(token_path: Path):
     """Days since the last browser login, or None without a usable token file."""
     try:
-        created = json.loads(token_path.read_text(encoding="utf-8"))["creation_timestamp"]
-    except (FileNotFoundError, ValueError, KeyError, TypeError):
+        created = read_json_file(token_path)["creation_timestamp"]
+    except (OSError, ValueError, KeyError, TypeError):
         return None
     return (time.time() - created) / 86400
 
@@ -165,7 +166,7 @@ def write_token(token_path: Path):
             token = {"creation_timestamp": int(time.time()), "token": token}
         tmp = token_path.with_suffix(".tmp")
         tmp.write_text(json.dumps(token), encoding="utf-8")
-        tmp.replace(token_path)
+        replace_file(tmp, token_path)
     return write
 
 

@@ -29,6 +29,34 @@ from pathlib import Path
 KEEP_RESULTS = 1000         # the answers to the last changes, for a change sent again
 
 
+FILE_TRIES, FILE_WAIT_S = 20, 0.05     # a file another process is replacing right now: tried again this often
+
+
+def read_json_file(path):
+    """A JSON file that another process replaces now and then (schwab_token.json: the server and the app). Windows
+    refuses it for a moment while it's being replaced (PermissionError): read again a little later."""
+    for i in range(FILE_TRIES):
+        try:
+            return json.loads(Path(path).read_text(encoding="utf-8"))
+        except PermissionError:
+            if i == FILE_TRIES - 1:
+                raise
+            time.sleep(FILE_WAIT_S)
+
+
+def replace_file(tmp, path):
+    """tmp put in path's place (at once: a reader never sees half a file); Windows refuses it while another process
+    has path open (reading it): tried again a little later."""
+    for i in range(FILE_TRIES):
+        try:
+            Path(tmp).replace(path)
+            return
+        except PermissionError:
+            if i == FILE_TRIES - 1:
+                raise
+            time.sleep(FILE_WAIT_S)
+
+
 def newer(mine, theirs):
     """Item mine was changed after item theirs: the later change time when both have one (made by v2.7.367+),
     else the higher version (a copy only gets ahead in versions by changes the other didn't see)."""

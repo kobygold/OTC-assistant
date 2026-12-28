@@ -99,7 +99,7 @@ from pathlib import Path
 from otc_orders import account_numbers, place_limit, read_account, read_orders
 import otc_alerts
 from otc_recorder import Recorder, at_close, in_session, last_close, subtract_ranges
-from otc_shared import SharedStore
+from otc_shared import SharedStore, read_json_file, replace_file
 from otc_telegram import TelegramBot
 import otc_news
 import otc_news_db
@@ -1958,8 +1958,8 @@ class Server:
     # ------------------------------------------------------------ token ---
     def read_token(self):
         try:
-            t = json.loads(self.token_path.read_text(encoding="utf-8"))
-        except (FileNotFoundError, ValueError):
+            t = read_json_file(self.token_path)
+        except (OSError, ValueError):
             return None
         if isinstance(t, dict) and "creation_timestamp" in t and isinstance(t.get("token"), dict):
             return t
@@ -1972,7 +1972,7 @@ class Server:
             wrapped = {"creation_timestamp": int(time.time()), "token": wrapped}
         tmp = self.token_path.with_suffix(".tmp")
         tmp.write_text(json.dumps(wrapped), encoding="utf-8")
-        tmp.replace(self.token_path)
+        replace_file(tmp, self.token_path)
         self.wrapped = wrapped
         self.loop.call_soon_threadsafe(self.token_changed)
 
