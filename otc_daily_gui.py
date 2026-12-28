@@ -72,7 +72,7 @@ from otc_update import Updater
 from otc_server_link import ServerLink, SharedData, set_link
 
 APP_NAME = "OTC Assistant"
-APP_VERSION = "2.7.375"
+APP_VERSION = "2.7.376"
 
 APP_DIR = Path(__file__).resolve().parent
 ORDER_LOG = APP_DIR / "order_log.txt"   # the Monitor tab's Order Log, kept between runs (this computer's)
@@ -1434,7 +1434,7 @@ class MainWindow(QMainWindow):
         self.bought_show = QCheckBox("Bought price")
         self.bought_show.setChecked(bool(self.settings.get("bought_show", True)))
         self.bought_show.setToolTip(
-            "A light blue line and tag on the right axis at the price the stocks owned were bought at: the buys'\n"
+            "A blue dashed line and tag on the right axis at the price the stocks owned were bought at: the buys'\n"
             "average, weighted by their shares (the ATM trade's fills; else Schwab's position).")
         self.bought_show.toggled.connect(self.on_bought_toggled)
         row.addWidget(self.bought_show)
