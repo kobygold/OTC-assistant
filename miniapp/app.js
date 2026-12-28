@@ -779,10 +779,69 @@ function renderNews(view) {
   const seen = S.newsSeenShown != null ? S.newsSeenShown : newsSeen();
   return `<div class="news">` + view.items.map(x => {
     const lines = String(x.text).split("\n");
-    return `<button class="newsRow${x.t > seen ? " new" : ""}"${x.ticker ? ` data-news="${esc(x.ticker)}"` : ""}>` +
+    const login = /^🔑 (The Schwab login runs out|Schwab needs a new login)/.test(String(x.text));
+    return `<button class="newsRow${x.t > seen ? " new" : ""}"${login ? ` data-login="start"` : x.ticker ? ` data-news="${esc(x.ticker)}"` : ""}>` +
       `<div class="newsTop"><b>${esc(lines[0])}</b><span class="when">${esc(newsWhen(x.t))}</span></div>` +
       (lines.length > 1 ? `<div class="newsBody">${esc(lines.slice(1).join("\n"))}</div>` : "") + `</button>`;
   }).join("") + `</div>`;
+}
+
+// ---- the Schwab login renewed from the phone (an Inbox line "🔑 The Schwab login runs out ..."): Schwab's page
+// opens in the browser; the address it ends on (https://127.0.0.1/?code=...) is pasted back here ----
+function loginStart() {
+  if (!ws || ws.readyState !== 1) { sheet(`<div class="tip">Not connected to the main server.</div>`); return; }
+  S.login = {};
+  ws.send(JSON.stringify({ t: "login", do: "start" }));
+  showLogin();
+}
+function showLogin() {
+  const L = S.login;
+  if (!L) return;
+  const typed = (document.getElementById("loginUrl") || {}).value || "";
+  if (L.done) {
+    sheet(`<div class="tip"><b>✅ The Schwab login is renewed</b>
+
+It lasts 7 days from now. The stream starts over with it.</div>` +
+      `<div class="dlgBtns"><button class="dlgCancel" data-login="close">OK</button></div>`);
+    return;
+  }
+  sheet(`<div class="tip"><b>Renew the Schwab login</b>
+
+1. Tap <b>Open Schwab login</b>: Schwab's page opens in the browser.
+` +
+    `2. Log in, select your accounts and tap Allow.
+3. The browser ends on a page that can't be reached (127.0.0.1): that's ` +
+    `expected. Copy its whole address.
+4. Come back here, paste it below and tap <b>Renew</b>, quickly: its code lasts about 30 seconds.</div>` +
+    (L.why ? `<div class="msg error">${esc(L.why)}</div>` : "") +
+    `<div class="dlgBtns"><button style="background:#1f6feb" data-login="open"${L.url ? "" : " disabled"}>${L.url ? "Open Schwab login" : "Getting the login page…"}</button></div>` +
+    `<input class="dlgIn loginIn" id="loginUrl" placeholder="https://127.0.0.1/?code=…" autocomplete="off" autocapitalize="off" spellcheck="false">` +
+    `<div class="dlgBtns"><button style="background:#1c8a3e" data-login="finish"${L.busy ? " disabled" : ""}>${L.busy ? "Renewing…" : "Renew"}</button>` +
+    `<button class="dlgCancel" data-login="close">Close</button></div>`);
+  const box = document.getElementById("loginUrl");
+  if (box) box.value = typed;
+}
+function onLoginTap(t) {
+  const L = S.login, what = t.dataset.login;
+  if (what === "start") { loginStart(); return; }
+  if (!L || what === "close") { S.login = null; sheet(""); return; }
+  if (what === "open" && L.url) { if (TG && TG.openLink) TG.openLink(L.url); else window.open(L.url, "_blank"); return; }
+  if (what === "finish" && !L.busy) {
+    const url = ((document.getElementById("loginUrl") || {}).value || "").trim();
+    if (!url) { L.why = "Paste the address the browser ended on first."; showLogin(); return; }
+    if (!ws || ws.readyState !== 1) { L.why = "Not connected to the main server."; showLogin(); return; }
+    L.busy = true; L.why = "";
+    ws.send(JSON.stringify({ t: "login", do: "finish", url }));
+    showLogin();
+  }
+}
+function onLogin(m) {
+  const L = S.login;
+  if (!L) return;
+  if (m.step === "url") L.url = m.url;
+  else if (m.step === "done") { L.done = true; L.busy = false; }
+  else if (m.step === "error") { L.why = m.why || "It failed."; L.busy = false; }
+  showLogin();
 }
 
 function renderAlerts(view) {
@@ -1087,6 +1146,8 @@ function connect() {
       if (S.edit && !S.act && m.key === "card/" + S.account + "/" + S.edit.ticker && !(document.activeElement && document.activeElement.classList.contains("dlgIn"))) showEdit();
     } else if (m.t === "result") {
       onResult(m);
+    } else if (m.t === "login") {           // (renewing the Schwab login: the main server's answers)
+      onLogin(m);
     } else if (m.t === "online") {          // (who has the Mini App open now: the chip by the account's)
       S.online = { n: m.n, names: m.names || [], apps: m.apps || [] }; render();
     } else if (m.t === "status") {
@@ -1186,8 +1247,9 @@ function setup() {
   });
   for (const ev of ["pointerup", "pointercancel"]) document.addEventListener(ev, stepHoldEnd);
   document.addEventListener("click", (e) => {
-    const t = e.target.closest("[data-ctag],[data-hgday],[data-hgstep],[data-nf],[data-nr],[data-nall],[data-nweb],[data-favstar],[data-favset],[data-favrm],[data-qaok],[data-qano],[data-qastep],[data-qaset],[data-fills],[data-shot],[data-online],[data-sfstep],[data-scanfilters],[data-scanf],[data-favseg],[data-scan],[data-scantk],[data-news],[data-accts],[data-dlg],[data-op],[data-check],[data-choice],[data-mark],[data-edtool],[data-addalert],[data-alert],[data-alertdo],[data-act],[data-cell],[data-limit],[data-seg],[data-show],[data-showall],[data-tab],[data-range],[data-open],[data-ticker],[data-soon],[data-tip],[data-acct],#sheet");
+    const t = e.target.closest("[data-login],[data-ctag],[data-hgday],[data-hgstep],[data-nf],[data-nr],[data-nall],[data-nweb],[data-favstar],[data-favset],[data-favrm],[data-qaok],[data-qano],[data-qastep],[data-qaset],[data-fills],[data-shot],[data-online],[data-sfstep],[data-scanfilters],[data-scanf],[data-favseg],[data-scan],[data-scantk],[data-news],[data-accts],[data-dlg],[data-op],[data-check],[data-choice],[data-mark],[data-edtool],[data-addalert],[data-alert],[data-alertdo],[data-act],[data-cell],[data-limit],[data-seg],[data-show],[data-showall],[data-tab],[data-range],[data-open],[data-ticker],[data-soon],[data-tip],[data-acct],#sheet");
     if (!t) return;
+    if (t.dataset.login) { onLoginTap(t); return; }
     if (t.dataset.dlg === "close" && S.edit) { S.edit = null; S.act = null; sheet(""); return; }
     if (t.dataset.dlg || t.dataset.op || t.dataset.check || t.dataset.choice) { onDialogTap(t); return; }
     if (t.dataset.mark) { startAct({ kind: "edit", ticker: S.ticker, key: t.dataset.mark, what: "mark" }, true); return; }
@@ -1346,7 +1408,7 @@ function setup() {
     if (t.dataset.news) {      // an Inbox line: its ticker's checklist
       S.from = "news"; S.listOf = "favs"; S.ticker = t.dataset.news; S.tab = "checklist"; subscribe(); render(); return;
     }
-    if (t.id === "sheet") { if (e.target === t && !(S.act && S.act.wait)) { S.act = null; S.edit = null; sheet(""); } return; }
+    if (t.id === "sheet") { if (e.target === t && !(S.act && S.act.wait)) { S.act = null; S.edit = null; S.login = null; sheet(""); } return; }
     if (t.dataset.tip) sheet(`<div class="tip">${tipHtml(t.dataset.tip)}</div>`);
   });
   // (the panel's place, as the finger leaves it; a finger on the page: its own place from now on)

@@ -10,12 +10,16 @@ A phone's WebSocket (/ws):
            {"t": "sub", "account": "159", "views": ["favs", "trades", "card:PDIV", "chart:PDIV:2M"]}  (again: replaces them)
            {"t": "act", "req": 7, "account", "act", "answers"}   an order (otc_miniapp_orders.py: the desktop's order
                                                                  code, its dialogs answered by the phone)
+           {"t": "login", "do": "start"} / {"t": "login", "do": "finish", "url"}   the Schwab login renewed from the phone:
+                                                                 Schwab's login page (its address), then the address
+                                                                 the browser ended on (pasted) - the new login taken
            {"t": "zoom", "key": "chart/159/PDIV/2M", "first", "count"}   its chart pinched / panned (the candles shown:
                                                                  the desktop chart's own view), or {"reset": true};
                                                                  "cursor": [x, y] (the desktop's crosshair there) / null
   server -> {"t": "hello", "user", "accounts": [{"tail", "mode", "trading"}], "server"}
             {"t": "denied", "why"} (then closed) · {"t": "status", "text"} · {"t": "view", "key", "data"}
             {"t": "result", "req", "result"}
+            {"t": "login", "step": "url" (with "url") / "done" / "error" (with "why")}
             {"t": "online", "n", "names", "apps"}: the Mini Apps open now (of the phone's accounts' users) and the
                                            desktop apps (the computers online); again whenever one opens or closes
 
@@ -47,6 +51,7 @@ BIND_RETRY_S, BIND_TRIES = 2, 30  # the page's port taken (the last server still
 AUTH_MAX_AGE_S = 24 * 3600      # Telegram's signed user data is taken this long after it was made
 AUTH_WAIT_S = 10                # a phone that doesn't sign in by then is dropped
 ACCOUNTS = "telegram/accounts/"
+LOGIN_WAIT_S = 600              # a phone's Schwab login page (its state) is taken back this long
 ACT_WAIT_S = 30                 # an order's answer from the main server's app waited this long
 ACT_KINDS = ("button", "cell", "edit", "alert", "scan", "shot", "notes", "qalert", "fav")   # orders, the checklist's editing, the
                                                                     # alerts, the scanner, the screenshot, the notes
@@ -120,6 +125,7 @@ class Phone:
         self.keys = set()           # the views it wants ("favs/159")
         self.name = ""
         self.platform = ""          # Telegram's: "ios", "android", "tdesktop", "macos", "web"...
+        self.login_ctx = None       # (renewing the Schwab login) its login page's context, and when it was made
 
     def label(self):
         """Its user and device: "Koby Goldberg (iPhone)"."""
@@ -236,6 +242,8 @@ class MiniApp:
                     await self.act(phone, msg)
                 elif msg.get("t") == "zoom":
                     self.zoom(phone, msg)
+                elif msg.get("t") == "login":
+                    await self.login(phone, msg)
         except Exception:
             pass
         finally:
@@ -376,6 +384,61 @@ class MiniApp:
                "answers": msg.get("answers") if isinstance(msg.get("answers"), list) else [], "who": phone.name}
         for conn in list(self.server.conns):
             conn.put(out)
+
+    # ---- the Schwab login, renewed from the phone (the desktop's Renew Schwab login) ----
+    async def login(self, phone, msg):
+        """start: Schwab's login page for the phone (opened in its browser); finish: the address the browser
+        ended on (https://127.0.0.1/?code=...), pasted: the new login, taken as the desktop's (on_login). Only a
+        phone that may trade (an account of its in news + trading, trading allowed): the login is the whole
+        Schwab access."""
+        s = self.server
+
+        async def tell(step, **more):
+            await phone.send(dict({"t": "login", "step": step}, **more))
+        phone.accounts = self.accounts_of(phone.user["id"])
+        if not any(a["mode"] == "trade" and a["trading"] for a in phone.accounts.values()):
+            return await tell("error", why="Only a phone that may trade renews the Schwab login: on the app's Telegram "
+                                           "tab, allow trading from Telegram and set the phone to news + trading.")
+        if not s.leader:
+            return await tell("error", why="This computer isn't the main server now: open the app again.")
+        if not (s.key and s.app_secret):
+            return await tell("error", why="The main server has no Schwab app keys.")
+        try:
+            from schwab.auth import client_from_received_url, get_auth_context
+        except ImportError:
+            return await tell("error", why="schwab-py isn't installed on the main server.")
+        callback = s.callback or "https://127.0.0.1"
+        if msg.get("do") == "start":
+            phone.login_ctx = (get_auth_context(s.key, callback), time.time())
+            s.log(f"Mini App: {phone.name} is renewing the Schwab login")
+            return await tell("url", url=phone.login_ctx[0].authorization_url)
+        if msg.get("do") != "finish":
+            return
+        ctx, at = getattr(phone, "login_ctx", None) or (None, 0)
+        url = str(msg.get("url") or "").strip()
+        if ctx is None or time.time() - at > LOGIN_WAIT_S:
+            return await tell("error", why="Open Schwab's login page again (Open Schwab login), then paste the address.")
+        if "code=" not in url:
+            return await tell("error", why="That isn't the address the browser ended on: it has code=... in it "
+                                           "(https://127.0.0.1/?code=...).")
+        got = {}
+
+        def write(wrapped, *args, **kwargs):
+            got["wrapped"] = wrapped
+        try:
+            await asyncio.to_thread(client_from_received_url, s.key, s.app_secret, ctx, url, write)
+        except Exception as e:
+            why = f"{type(e).__name__}: {e}"[:300]
+            s.log(f"Mini App: {phone.name}'s Schwab login failed: {why}")
+            return await tell("error", why=why + ("\n\n\"invalid_grant\" usually means the address was pasted too "
+                                                  "late (its code lasts about 30 seconds): try again."
+                                                  if "invalid_grant" in why else ""))
+        if not got.get("wrapped"):
+            return await tell("error", why="Schwab didn't give a login.")
+        phone.login_ctx = None
+        s.event(f"The Schwab login was renewed from the Mini App ({phone.name})")
+        await s.on_login(got["wrapped"])
+        await tell("done")
 
     def zoom(self, phone, msg):
         """A chart the phone is shown, pinched or panned: to the main server's app, which draws it so at once."""

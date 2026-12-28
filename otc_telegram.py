@@ -624,7 +624,7 @@ class TelegramBot:
         self.update_state(login=(self.state().get("login") or [])[-9:] + [mark])
         left = max(0.0, (TOKEN_DAYS - age) * 24)
         text = (f"🔑 The Schwab login runs out in {left:.0f} h: renew it in OTC Assistant "
-                f"(Monitor tab → Renew Schwab login).")
+                f"(Monitor tab → Renew Schwab login), or tap this message in the Mini App's Inbox.")
         self.remember(self.linked_tails(), text)
         self.send_to(self.all_chats(), text)
 
@@ -634,7 +634,7 @@ class TelegramBot:
         if mark in (self.state().get("login") or []):
             return
         self.update_state(login=(self.state().get("login") or [])[-9:] + [mark])
-        text = f"🔑 Schwab needs a new login: {why}\nOpen OTC Assistant to log in. Until then there's no stream and no orders."
+        text = f"🔑 Schwab needs a new login: {why}\nOpen OTC Assistant to log in, or tap this message in the Mini App's Inbox. Until then there's no stream and no orders."
         self.remember(self.linked_tails(), text)
         self.send_to(self.all_chats(), text)
 
