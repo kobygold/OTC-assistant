@@ -170,7 +170,7 @@ def write_token(token_path: Path):
 
 
 def ask_login_url(parent):
-    """The address the browser ended on after Schwab's login: (text, ok). Paste & Enter: the clipboard's, taken at
+    """The address the browser ended on after Schwab's login: (text, ok). Paste and Send: the clipboard's, taken at
     once (the code in it runs out after about 30 seconds)."""
     dlg = QDialog(parent)
     dlg.setWindowTitle("Log in to Schwab")
@@ -180,11 +180,10 @@ def ask_login_url(parent):
         "1. Log in with your regular Schwab brokerage login.\n"
         "2. Select your accounts and click Allow.\n"
         "3. The browser ends on a page that can't be reached (127.0.0.1). That's expected.\n"
-        "4. Copy the FULL address from the address bar, then click Paste & Enter\n"
+        "4. Copy the FULL address from the address bar, then click Paste and Send\n"
         "    (or paste it here and click OK).\n\n"
         "Do it quickly: the code in the address runs out after about 30 seconds."))
     box = QLineEdit()
-    box.setPlaceholderText("https://127.0.0.1/?code=...")
     box.setMinimumWidth(460)
     lay.addWidget(box)
     note = QLabel("")
@@ -193,7 +192,7 @@ def ask_login_url(parent):
     note.hide()
     lay.addWidget(note)
     buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-    paste = buttons.addButton("Paste && Enter", QDialogButtonBox.ButtonRole.ActionRole)
+    paste = buttons.addButton("Paste and Send", QDialogButtonBox.ButtonRole.ActionRole)
 
     def paste_enter():
         text = (QApplication.clipboard().text() or "").strip()

@@ -812,15 +812,17 @@ It lasts 7 days from now. The stream starts over with it.</div>` +
     `2. Log in, select your accounts and tap Allow.
 3. The browser ends on a page that can't be reached (127.0.0.1): that's ` +
     `expected. Copy its whole address.
-4. Come back here and tap <b>Paste</b>: it's sent at once (or paste it in the box and tap <b>Renew</b>). Be quick: its code lasts about 30 seconds.</div>` +
-    (L.why ? `<div class="msg error">${esc(L.why)}</div>` : "") +
+4. Come back here and tap <b>Paste and Send</b> (or paste it in the box and tap <b>Renew</b>). Be quick: its code lasts about 30 seconds.</div>` +
     `<div class="dlgBtns"><button style="background:#1f6feb" data-login="open"${L.url ? "" : " disabled"}>${L.url ? "Open Schwab login" : "Getting the login page…"}</button></div>` +
-    `<div class="loginRow"><input class="dlgIn loginIn" id="loginUrl" placeholder="https://127.0.0.1/?code=…" autocomplete="off" autocapitalize="off" spellcheck="false">` +
-    `<button class="loginPaste" data-login="paste"${L.busy ? " disabled" : ""}>Paste</button></div>` +
+    `<div class="loginRow"><input class="dlgIn loginIn" id="loginUrl" autocomplete="off" autocapitalize="off" spellcheck="false">` +
+    `<button class="loginPaste" data-login="paste"${L.busy ? " disabled" : ""}>Paste and Send</button></div>` +
+    (L.why ? `<div class="msg error" id="loginWhy">${esc(L.why)}</div>` : "") +
     `<div class="dlgBtns"><button style="background:#1c8a3e" data-login="finish"${L.busy ? " disabled" : ""}>${L.busy ? "Renewing…" : "Renew"}</button>` +
     `<button class="dlgCancel" data-login="close">Close</button></div>`);
   const box = document.getElementById("loginUrl");
   if (box) box.value = typed;
+  const why = document.getElementById("loginWhy");      // (in sight: by the buttons)
+  if (why && why.scrollIntoView) why.scrollIntoView({ block: "nearest" });
 }
 function onLoginTap(t) {
   const L = S.login, what = t.dataset.login;
@@ -853,7 +855,7 @@ async function loginPaste() {
   if (!L || S.login !== L) return;
   text = (text || "").trim();
   if (!text) {
-    L.why = "The phone didn't let the app read the clipboard: long-press the box below, choose Paste, then tap Renew.";
+    L.why = "The phone didn't let the app read the clipboard: long-press the box above, choose Paste, then tap Renew.";
     showLogin();
     const b = document.getElementById("loginUrl"); if (b) b.focus();
     return;

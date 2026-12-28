@@ -125,7 +125,6 @@ class Phone:
         self.keys = set()           # the views it wants ("favs/159")
         self.name = ""
         self.platform = ""          # Telegram's: "ios", "android", "tdesktop", "macos", "web"...
-        self.login_ctx = None       # (renewing the Schwab login) its login page's context, and when it was made
 
     def label(self):
         """Its user and device: "Koby Goldberg (iPhone)"."""
@@ -153,6 +152,8 @@ class MiniApp:
         self.apps_told = None       # the desktop apps last told (the computers online)
         self.dns_name = None        # this computer's tailnet name: the page's https:// address
         self.acts = {}              # req -> (phone, its req number, time): orders waiting for the app's answer
+        self.login_ctxs = {}        # Telegram user id -> (Schwab login page's context, when): renewing the login (by
+                                    # user, not connection: the phone's connection drops while it's in the browser)
         self.act_n = 0
 
     # ---- running ----
@@ -408,14 +409,16 @@ class MiniApp:
         except ImportError:
             return await tell("error", why="schwab-py isn't installed on the main server.")
         callback = s.callback or "https://127.0.0.1"
+        uid = phone.user["id"]
         if msg.get("do") == "start":
-            phone.login_ctx = (get_auth_context(s.key, callback), time.time())
+            self.login_ctxs[uid] = (get_auth_context(s.key, callback), time.time())
             s.log(f"Mini App: {phone.name} is renewing the Schwab login")
-            return await tell("url", url=phone.login_ctx[0].authorization_url)
+            return await tell("url", url=self.login_ctxs[uid][0].authorization_url)
         if msg.get("do") != "finish":
             return
-        ctx, at = getattr(phone, "login_ctx", None) or (None, 0)
+        ctx, at = self.login_ctxs.get(uid) or (None, 0)
         url = str(msg.get("url") or "").strip()
+        s.log(f"Mini App: {phone.name} sent the Schwab login's address")
         if ctx is None or time.time() - at > LOGIN_WAIT_S:
             return await tell("error", why="Open Schwab's login page again (Open Schwab login), then paste the address.")
         if "code=" not in url:
@@ -435,7 +438,7 @@ class MiniApp:
                                                   if "invalid_grant" in why else ""))
         if not got.get("wrapped"):
             return await tell("error", why="Schwab didn't give a login.")
-        phone.login_ctx = None
+        self.login_ctxs.pop(uid, None)
         s.event(f"The Schwab login was renewed from the Mini App ({phone.name})")
         await s.on_login(got["wrapped"])
         await tell("done")
