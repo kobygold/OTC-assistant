@@ -374,6 +374,7 @@ class Server:
         self.leader = False             # the main server (holds the stream); decided at run time
         self.leader_name = ""
         self.leader_address = ""
+        self.login_sent = None          # (client) this computer's newer Schwab login, sent to the main server (its time)
         self.term = 0                   # the main server's term: each new main server takes the next one (kept)
         self.state = "starting"         # leader / connected / searching / handing_over
         self.state_since = time.time()
@@ -1093,9 +1094,14 @@ class Server:
         return names.index(name) if name in names else len(names)
 
     def can_lead(self):
-        """It can hold the stream: the Schwab keys, and a login that hasn't run out."""
+        """It can be the main server: the Schwab app's keys. (A login that ran out too: the bot, the Mini App, the news
+        and the shared data run, the stream waits for a new login - renewed from the desktop or the phone.)"""
+        return bool(self.key and self.app_secret)
+
+    def login_ok(self):
+        """It can hold the stream: the keys, and a Schwab login that hasn't run out."""
         age = self.login_age_days()
-        return bool(self.key and self.app_secret and age is not None and age < TOKEN_DAYS)
+        return self.can_lead() and age is not None and age < TOKEN_DAYS
 
     # ------------------------------------------------------------ becoming / leaving the main server ---
     def start_leader(self, term, why):
@@ -1218,7 +1224,8 @@ class Server:
             return
         answer = {"type": "whois", "name": self.name, "address": self.address, "term": self.term,
                   "role": "leader" if self.leader else self.state, "leader": self.leader_name,
-                  "leader_address": self.leader_address, "rev": self.store.rev, "can_lead": self.can_lead()}
+                  "leader_address": self.leader_address, "rev": self.store.rev, "can_lead": self.can_lead(),
+                  "login_ok": self.login_ok()}
         if hello.get("store"):
             answer["store"] = self.store.snapshot()
         try:
@@ -1304,6 +1311,11 @@ class Server:
                          if c.get("name") != lost and (c.get("name") == self.name or c.get("name") in answers)]
                 if self.name not in order:
                     order.append(self.name)
+                # a computer with a good Schwab login first (an older one's whois: can_lead meant that)
+                good = {n: (self.login_ok() if n == self.name else
+                            bool(answers[n].get("login_ok", answers[n].get("can_lead"))) if n in answers else False)
+                        for n in order}
+                order.sort(key=lambda n: not good[n])       # (stable: the priority order within each)
                 place = order.index(self.name)
                 if time.time() - start >= place * ELECTION_STEP_S:
                     await self.take_best_store(answers)
@@ -1313,7 +1325,7 @@ class Server:
                     return None
             elif not told:
                 told = True
-                self.event("No main server answers, and this computer can't be it (no Schwab keys or login)")
+                self.event("No main server answers, and this computer can't be it (no Schwab app keys)")
             await asyncio.sleep(1)
 
     async def follow(self, found):
@@ -1602,6 +1614,20 @@ class Server:
         """(client) The whole token from the main server (or a login made here): saved, to the apps."""
         if isinstance(wrapped, dict) and isinstance(wrapped.get("token"), dict):
             if self.wrapped and self.wrapped.get("token", {}).get("access_token") == wrapped["token"].get("access_token"):
+                return
+            mine = self.wrapped or self.read_token()
+            try:
+                older = mine is not None and float(wrapped.get("creation_timestamp") or 0) < float(mine["creation_timestamp"])
+            except (TypeError, ValueError):
+                older = False
+            if older:
+                # the main server's login is older than this computer's (it ran out there, logged in again here
+                # while cut off): kept, and this one sent to it (once per login) - it takes it as a new login
+                if self.up is not None and self.login_ok() and self.login_sent != mine["creation_timestamp"]:
+                    self.login_sent = mine["creation_timestamp"]
+                    self.event(f"This computer has a newer Schwab login than the main server {self.leader_name}: "
+                               "sent to it")
+                    self.up.put({"type": "login", "token": mine})
                 return
             self.write_token(wrapped)
             self.login_why = ""
@@ -1980,7 +2006,7 @@ class Server:
     def ensure_client(self):
         """(in a worker thread, holding client_lock) The client, made if needed. None without a login."""
         if FAKE_STREAM:
-            return object() if self.can_lead() else None
+            return object() if self.login_ok() else None
         if self.client is None:
             age = self.login_age_days()
             if age is None or age >= TOKEN_DAYS or not self.key:

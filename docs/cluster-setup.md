@@ -102,8 +102,11 @@ any more (only while it is offline).
   again, the one first in the computers' priority order stays and the other steps down. Nothing
   changed on either side meanwhile is lost: the shared data is merged item by item (each item's
   later change kept) - the one stepping down sends the main server what it changed after its copy.
-- A computer that never had the Schwab keys and login (a client that never connected) can't become
-  the main server.
+- A computer without the Schwab app's keys (a client that never connected) can't become the main
+  server. One whose Schwab login ran out can: the bot, the Mini App and the news run, and the stream
+  waits for a new login (renew it on the desktop, or tap the 🔑 message in the Mini App's Inbox). A
+  computer with a good login is chosen first, and one that comes back with a newer login than the
+  main server's sends it to the main server.
 
 ## Checking that it works
 
