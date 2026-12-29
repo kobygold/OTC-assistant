@@ -192,7 +192,7 @@ def expiration_days(first: date, last: date):
 # ------------------------------------------------------------------ widget ---
 
 ORDER_UP, ORDER_DOWN = QColor("#1f9d1f"), QColor("#d83a3a")    # open buy / sell order lines
-SOLD_LINE = QColor("#b46bff")       # the sold price's line and tag (violet: not an order's red / green, not bought's blue)
+SOLD_LINE = QColor("#ff6eb4")       # the sold price's line and tag (pink: not an order's red / green, bought's blue, the bounce's violet)
 
 
 class CandleChart(DrawingsMixin, QWidget):
@@ -257,9 +257,9 @@ class CandleChart(DrawingsMixin, QWidget):
         # "SELL"), "shares", "price", "atm" (an ATM trade's, else another Schwab order)}]
         self.order_lines = None
         self.bought_line = None         # ticker -> {"price", "shares"} or None: what the stocks owned cost (a share)
-        self.show_bought = True         # (the Bought price checkbox)
+        self.show_bought = True         # (the Bought/Sold price checkbox)
         self.sold_line = None           # ticker -> as bought_line, of what the ATM trade sold at, or None
-        self.show_sold = True           # (the Sold price checkbox)
+        self.show_sold = True           # (the Bought/Sold price checkbox too)
         self._order_tags = []       # (the x's rect, key, the tag's rect, tooltip) as last drawn
         self._tag_tips = []         # the right axis' tags with a tooltip, as last drawn: [(rect, tooltip)]
         self.order_drag = None      # a tag being dragged: {"key", "price" (its own), "to" (now)}
@@ -1242,7 +1242,7 @@ class CandleChart(DrawingsMixin, QWidget):
 
     def _draw_sold(self, p, price, py):
         """The price the ATM trade sold at (its sells' average, weighted by their shares): as the bought price's,
-        violet."""
+        pink."""
         got = self.sold_line(self.ticker) if self.show_sold and self.sold_line and self.ticker else None
         self._draw_fill_line(p, price, py, got, SOLD_LINE, "Average Sold Price", "Sold")
 
@@ -1313,13 +1313,13 @@ class CandleChart(DrawingsMixin, QWidget):
 
     @staticmethod
     def _fill_time(when):
-        """A fill's time (Schwab's, UTC) as Israel time "12/28 17:31", "" if not one."""
+        """A fill's time (Schwab's, UTC) as Israel time "2026/12/28 17:31", "" if not one."""
         try:
             t = datetime.strptime(str(when)[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
         except ValueError:
             return ""
         from otc_intraday import israel_time
-        return israel_time(t.timestamp() * 1000).strftime("%m/%d %H:%M")
+        return israel_time(t.timestamp() * 1000).strftime("%Y/%m/%d %H:%M")
 
     @classmethod
     def _fills_tip(cls, got, average, title):
@@ -1331,13 +1331,14 @@ class CandleChart(DrawingsMixin, QWidget):
         if not rows:
             return title
         cell = "<td>&nbsp;@&nbsp;</td>"
+        # (nowrap: the date and time on the row's line - the tooltip as wide as they need)
         html = "".join(f"<tr><td align='right'>{n:,}</td>{cell}<td align='right'>{fmt_axis(v)}</td>"
-                       f"<td>&nbsp;&nbsp;{when}</td></tr>" for n, v, when in rows)
+                       f"<td nowrap style='white-space:nowrap'>&nbsp;&nbsp;{when}&nbsp;&nbsp;</td></tr>" for n, v, when in rows)
         if len(rows) > 1:
             total = sum(n for n, _, _ in rows)
             html += (f"<tr><td align='right'><b>{total:,}</b></td>{cell}"
                      f"<td align='right'><b>{average}</b></td><td></td></tr>")
-        return f"{title}<table cellspacing='0'>{html}</table>"
+        return f"<p style='white-space:pre'>{title}</p><table cellspacing='0'>{html}</table>"
 
     def _draw_orders(self, p, price, py, orders):
         """Each open order: a line at its price across the chart, and a tag on it as in thinkorswim,

@@ -72,7 +72,7 @@ from otc_update import Updater
 from otc_server_link import ServerLink, SharedData, set_link
 
 APP_NAME = "OTC Assistant"
-APP_VERSION = "2.7.384"
+APP_VERSION = "2.7.385"
 
 APP_DIR = Path(__file__).resolve().parent
 ORDER_LOG = APP_DIR / "order_log.txt"   # the Monitor tab's Order Log, kept between runs (this computer's)
@@ -1431,23 +1431,15 @@ class MainWindow(QMainWindow):
         row.addWidget(self.last_tags_show)
         row.addSpacing(16)
 
-        self.bought_show = QCheckBox("Bought price")
+        # (one checkbox for both: the bought and the sold price's lines, tags and $ diamonds)
+        self.bought_show = QCheckBox("Bought/Sold price")
         self.bought_show.setChecked(bool(self.settings.get("bought_show", True)))
         self.bought_show.setToolTip(
             "A blue dashed line and tag on the right axis at the price the stocks owned were bought at: the buys'\n"
-            "average, weighted by their shares (the ATM trade's fills; else Schwab's position). A $ diamond on it\n"
-            "at each buy's day (on 1D: its minute).")
+            "average, weighted by their shares (the ATM trade's fills; else Schwab's position). A pink one at the\n"
+            "price the ATM trade sold at (when it sold any). A $ diamond on them at each fill's day (on 1D: its minute).")
         self.bought_show.toggled.connect(self.on_bought_toggled)
         row.addWidget(self.bought_show)
-        row.addSpacing(16)
-
-        self.sold_show = QCheckBox("Sold price")
-        self.sold_show.setChecked(bool(self.settings.get("sold_show", True)))
-        self.sold_show.setToolTip(
-            "A violet dashed line and tag on the right axis at the price the ATM trade sold at (when it sold any):\n"
-            "the sells' average, weighted by their shares. A $ diamond on it at each sell's day (on 1D: its minute).")
-        self.sold_show.toggled.connect(self.on_sold_toggled)
-        row.addWidget(self.sold_show)
         row.addSpacing(16)
 
         self.bid_ask_tags_show = QCheckBox("Bid/Ask tags")
@@ -1529,7 +1521,7 @@ class MainWindow(QMainWindow):
         self.chart.show_last_tags = self.last_tags_show.isChecked()
         self.chart.show_bid_ask_tags = self.bid_ask_tags_show.isChecked()
         self.chart.show_bought = self.bought_show.isChecked()
-        self.chart.show_sold = self.sold_show.isChecked()
+        self.chart.show_sold = self.bought_show.isChecked()
         self.chart.avg_period = self.avg_period.value()
         self.server.start()
         self.level2 = Level2Panel(self.settings, APP_DIR / "schwab_token.json", self.server,
@@ -2566,13 +2558,7 @@ class MainWindow(QMainWindow):
     def on_bought_toggled(self, checked):
         self.settings["bought_show"] = checked
         save_settings(self.settings)
-        self.chart.show_bought = checked
-        self.chart.update()
-
-    def on_sold_toggled(self, checked):
-        self.settings["sold_show"] = checked
-        save_settings(self.settings)
-        self.chart.show_sold = checked
+        self.chart.show_bought = self.chart.show_sold = checked
         self.chart.update()
 
     def on_bid_ask_tags_toggled(self, checked):
