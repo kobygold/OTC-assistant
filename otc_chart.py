@@ -1238,17 +1238,18 @@ class CandleChart(DrawingsMixin, QWidget):
         line across the chart (DayVolDollar's blue) and its price on the right axis. Not when it's off
         the scale (it doesn't stretch it)."""
         got = self.bought_line(self.ticker) if self.show_bought and self.bought_line and self.ticker else None
-        self._draw_fill_line(p, price, py, got, DAY_DOLLAR, "Average Bought Price")
+        self._draw_fill_line(p, price, py, got, DAY_DOLLAR, "Average Bought Price", "Bought")
 
     def _draw_sold(self, p, price, py):
         """The price the ATM trade sold at (its sells' average, weighted by their shares): as the bought price's,
         violet."""
         got = self.sold_line(self.ticker) if self.show_sold and self.sold_line and self.ticker else None
-        self._draw_fill_line(p, price, py, got, SOLD_LINE, "Average Sold Price")
+        self._draw_fill_line(p, price, py, got, SOLD_LINE, "Average Sold Price", "Sold")
 
-    def _draw_fill_line(self, p, price, py, got, color, title):
+    def _draw_fill_line(self, p, price, py, got, color, title, verb):
         """A dashed line across the chart at got's price and its tag on the right axis (tooltip: title and the
-        fills). Not when it's off the scale (it doesn't stretch it)."""
+        fills), and a $ diamond on it at each fill's candle (its day; on 1D its minute). Not when it's off the
+        scale (it doesn't stretch it)."""
         if not got or not got.get("price"):
             return
         y = round(py(got["price"])) + 0.5
@@ -1256,11 +1257,64 @@ class CandleChart(DrawingsMixin, QWidget):
             return
         p.setPen(QPen(color, 1, Qt.PenStyle.DashLine))
         p.drawLine(QPointF(price.left() + 1, y), QPointF(price.right() - 1, y))
+        self._draw_fill_marks(p, price, y, got.get("fills") or [], color, verb)
         # (an average has more digits than a price: up to 5 decimals - 0.01563 -, never fewer than the axis' 4)
         text = f"{got['price']:.5f}".rstrip("0")
         text = text + "0" * max(0, 4 - len(text.partition(".")[2]))
         self._axis_tag(p, price.right() + 1, y, text, color.darker(260), QColor("#ffffff"),
                        bold=True, arrow="axis", outline=color, tip=self._fills_tip(got, text, title))
+
+    def _fill_index(self, when):
+        """The candle of a fill's time (Schwab's, UTC "2026-12-28T15:31:02+0000"): its day's, or on 1D the minute's
+        it was in (the last one before it that day: a minute with no trade has no candle); None when not shown."""
+        try:
+            t = datetime.strptime(str(when)[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+        except ValueError:
+            return None
+        day = eastern_date(t.timestamp() * 1000)
+        if self.intraday:
+            from otc_intraday import israel_time
+            i = bisect_right(self.times, israel_time(t.timestamp() * 1000)) - 1
+            return i if i >= 0 and self.dates[i] == day else None
+        i = bisect_left(self.dates, day)
+        return i if i < len(self.dates) and self.dates[i] == day else None
+
+    def _draw_fill_marks(self, p, price, y, fills, color, verb):
+        """A diamond with a $ in it on the bought / sold line at each candle a fill was in (a few in one: one
+        diamond); its tooltip: those fills (shares, price, time)."""
+        at = {}
+        for f in fills:
+            i = self._fill_index(f.get("time"))
+            if i is not None and self.first - 0.5 <= i <= self.first + self.count - 0.5:
+                at.setdefault(i, []).append(f)
+        if not at:
+            return
+        font = QFont(p.font())
+        font.setBold(True)
+        font.setPixelSize(9)
+        r = 7       # (half its height)
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setFont(font)
+        for i, here in sorted(at.items()):
+            x = round(self._x(i, price)) + 0.5
+            p.setPen(QPen(color, 1.2))
+            p.setBrush(color.darker(220))
+            p.drawPolygon(QPolygonF([QPointF(x, y - r), QPointF(x + r, y), QPointF(x, y + r), QPointF(x - r, y)]))
+            p.setPen(QColor("#ffffff"))
+            p.drawText(QRectF(x - r, y - r, 2 * r, 2 * r + 1), Qt.AlignmentFlag.AlignCenter, "$")
+            lines = []
+            for f in here:
+                try:
+                    t = datetime.strptime(str(f["time"])[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+                    from otc_intraday import israel_time
+                    when = israel_time(t.timestamp() * 1000).strftime("%m/%d %H:%M")
+                except (ValueError, KeyError):
+                    when = ""
+                lines.append(f"{verb} {int(f.get('shares') or 0):,} @ {fmt_axis(float(f.get('price') or 0))}"
+                             + (f"  ({when})" if when else ""))
+            self._tag_tips.append((QRectF(x - r, y - r, 2 * r, 2 * r), "\n".join(lines)))
+        p.restore()
 
     @staticmethod
     def _fills_tip(got, average, title):

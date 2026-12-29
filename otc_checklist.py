@@ -3162,37 +3162,42 @@ class AtmTrades(QObject):
         e = self.active(ticker)
         # (a sold trade's too - its 4 steps done -, until it's reset: what it was bought at)
         if e and (e.get("account") or self.chosen_account()) == account and int(e.get("filled") or 0) > 0:
-            buys = self._trade_fills(e, account, "BUY")
+            buys, times = self._trade_fills(e, account, "BUY")
             n = sum(k for k, _ in buys)
             price = sum(k * v for k, v in buys) / n if n else float(e.get("entry") or 0)
-            return {"price": price, "shares": self.remaining(e) or int(e["filled"]), "buys": buys} if price > 0 else None
+            return ({"price": price, "shares": self.remaining(e) or int(e["filled"]), "buys": buys, "fills": times}
+                    if price > 0 else None)
         for pos in self.positions.get(account, []):
             if pos.get("ticker") == ticker and pos.get("avg"):
-                return {"price": float(pos["avg"]), "shares": pos.get("shares"), "buys": []}
+                return {"price": float(pos["avg"]), "shares": pos.get("shares"), "buys": [], "fills": []}
         return None
 
     def chart_sold(self, ticker, account=None):
         """What the ATM trade of the ticker (in the account) sold at, as chart_bought(): {"price" (the sells'
-        average, weighted by their shares), "shares" (sold), "buys" ([(shares, price)] of each sell fill)}, or None
+        average, weighted by their shares), "shares" (sold), "buys" ([(shares, price)] of each sell order), "fills"}, or None
         before it sold any (and after it's reset). Its sell price until Schwab's fills are read."""
         account = account or self.chosen_account()
         e = self.active(ticker)
         if not e or (e.get("account") or self.chosen_account()) != account or not int(e.get("sold") or 0):
             return None
-        sells = self._trade_fills(e, account, "SELL")
+        sells, times = self._trade_fills(e, account, "SELL")
         n = sum(k for k, _ in sells)
         price = sum(k * v for k, v in sells) / n if n else float(e.get("sell_price") or 0)
-        return {"price": price, "shares": int(e["sold"]), "buys": sells} if price > 0 else None
+        return {"price": price, "shares": int(e["sold"]), "buys": sells, "fills": times} if price > 0 else None
 
     def _trade_fills(self, e, account, side):
-        """An ATM trade's orders' fills of a side (BUY / SELL), as Schwab reads them: [(shares, price)]."""
+        """An ATM trade's orders' fills of a side (BUY / SELL), as Schwab reads them: ([(shares, price)] an order,
+        [{"time" (Schwab's, UTC), "shares", "price"}] each fill - an order read before they were kept: its last fill's
+        time, all its shares)."""
         orders = {o["id"]: o for o in self.schwab_orders.get(account, [])}
-        fills = []
+        fills, times = [], []
         for oid in self.trade_order_ids(e, with_pl=False):
             o = orders.get(oid)
             if o and o.get("side") == side and int(o.get("filled") or 0) and o.get("fill_price"):
                 fills.append((int(o["filled"]), float(o["fill_price"])))
-        return fills
+                times += o.get("executions") or ([{"time": o["filled_at"], "shares": int(o["filled"]),
+                                                   "price": float(o["fill_price"])}] if o.get("filled_at") else [])
+        return fills, times
 
     def _order_of_key(self, key):
         """(entry or None, side, the order: order_info() or None) of a chart order's key."""

@@ -72,7 +72,7 @@ from otc_update import Updater
 from otc_server_link import ServerLink, SharedData, set_link
 
 APP_NAME = "OTC Assistant"
-APP_VERSION = "2.7.382"
+APP_VERSION = "2.7.383"
 
 APP_DIR = Path(__file__).resolve().parent
 ORDER_LOG = APP_DIR / "order_log.txt"   # the Monitor tab's Order Log, kept between runs (this computer's)
@@ -1435,7 +1435,8 @@ class MainWindow(QMainWindow):
         self.bought_show.setChecked(bool(self.settings.get("bought_show", True)))
         self.bought_show.setToolTip(
             "A blue dashed line and tag on the right axis at the price the stocks owned were bought at: the buys'\n"
-            "average, weighted by their shares (the ATM trade's fills; else Schwab's position).")
+            "average, weighted by their shares (the ATM trade's fills; else Schwab's position). A $ diamond on it\n"
+            "at each buy's day (on 1D: its minute).")
         self.bought_show.toggled.connect(self.on_bought_toggled)
         row.addWidget(self.bought_show)
         row.addSpacing(16)
@@ -1444,7 +1445,7 @@ class MainWindow(QMainWindow):
         self.sold_show.setChecked(bool(self.settings.get("sold_show", True)))
         self.sold_show.setToolTip(
             "A violet dashed line and tag on the right axis at the price the ATM trade sold at (when it sold any):\n"
-            "the sells' average, weighted by their shares.")
+            "the sells' average, weighted by their shares. A $ diamond on it at each sell's day (on 1D: its minute).")
         self.sold_show.toggled.connect(self.on_sold_toggled)
         row.addWidget(self.sold_show)
         row.addSpacing(16)

@@ -49,7 +49,7 @@ def order_info(o):
     "quantity", "filled", "price", "status", "open", "entered", "duration", "session", "type", "aon",
     "fill_price" (the fills' average, None before any), "filled_at" (the last fill's time, ""), "closed" (when it
     ended: filled, canceled..., ""), "fills" (how many times it was filled), "fill_days" (the market days it was
-    filled on: one commission each)};
+    filled on: one commission each), "executions" (each fill: {"time", "shares", "price"})};
     None for an order that isn't a one-leg stock order."""
     try:
         legs = o.get("orderLegCollection") or []
@@ -64,7 +64,7 @@ def order_info(o):
         filled = int(o.get("filledQuantity") or 0)
         status = o.get("status", "")
         # the fills' average price (each execution's legs), None before any
-        done_shares, done_cost, last_fill, fills, days = 0, 0.0, "", 0, set()
+        done_shares, done_cost, last_fill, fills, days, execs = 0, 0.0, "", 0, set(), []
         for act in o.get("orderActivityCollection") or []:
             # only the fills: a partly filled order canceled has its rest as an "execution" too (CANCELED, at a
             # price of 0): not a fill (it made the average price ~0 and counted one fill more)
@@ -79,6 +79,7 @@ def order_info(o):
                     done_shares += q
                     done_cost += q * float(pr)
                     last_fill = max(last_fill, str(ex.get("time") or ""))
+                    execs.append({"time": str(ex.get("time") or ""), "shares": q, "price": float(pr)})
                     days.add(market_day(ex.get("time")))
         return {"id": str(o.get("orderId")), "ticker": leg.get("instrument", {}).get("symbol", ""),
                 "side": side, "quantity": quantity, "filled": filled,
@@ -90,7 +91,8 @@ def order_info(o):
                 "aon": str(o.get("specialInstruction") or "").startswith("ALL_OR_NONE"),
                 "fill_price": round(done_cost / done_shares, 6) if done_shares else None,
                 "filled_at": last_fill or (o.get("closeTime", "") if status == "FILLED" else ""),
-                "closed": o.get("closeTime", ""), "fills": fills, "fill_days": sorted(d for d in days if d)}
+                "closed": o.get("closeTime", ""), "fills": fills, "fill_days": sorted(d for d in days if d),
+                "executions": execs}
     except (TypeError, ValueError, AttributeError):
         return None
 
