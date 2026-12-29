@@ -258,6 +258,7 @@ class CandleChart(DrawingsMixin, QWidget):
         self.bought_line = None         # ticker -> {"price", "shares"} or None: what the stocks owned cost (a share)
         self.show_bought = True         # (the Bought price checkbox)
         self._order_tags = []       # (the x's rect, key, the tag's rect, tooltip) as last drawn
+        self._tag_tips = []         # the right axis' tags with a tooltip, as last drawn: [(rect, tooltip)]
         self.order_drag = None      # a tag being dragged: {"key", "price" (its own), "to" (now)}
         # the price / volume alerts of the ticker (the app gives them): [{"key", "field", "cond", "value",
         # "level" (the price, or the volume it fires at), "text"}]
@@ -704,6 +705,7 @@ class CandleChart(DrawingsMixin, QWidget):
         self._draw_drawings(p, price)          # the trendlines, price levels, notes...
         if self.intraday and self.show_ask_lines and legend:
             self._draw_ask_legend(p, price, *legend)      # (over the Hi / Lo markers)
+        self._tag_tips = []
         self._draw_bought(p, price, py)
         self._draw_orders(p, price, py, orders)
         self._draw_alerts(p, price, py, vol, vy)
@@ -756,7 +758,7 @@ class CandleChart(DrawingsMixin, QWidget):
             ly = py(now)
             if price.top() <= ly <= price.bottom():
                 self._axis_tag(p, price.right() + 1, ly, f"P: {fmt_axis(now)}", color, QColor("#000000"),
-                               bold=True, arrow="axis")    # P: the price (not an order's, or a drawing's)
+                               bold=True, arrow="axis", tip="Current Stock Price")    # P: the price (not an order's, or a drawing's)
 
         if not self.intraday:
             self._draw_zone_labels(p, price, py)
@@ -1243,7 +1245,23 @@ class CandleChart(DrawingsMixin, QWidget):
         text = f"{got['price']:.5f}".rstrip("0")
         text = text + "0" * max(0, 4 - len(text.partition(".")[2]))
         self._axis_tag(p, price.right() + 1, y, text, DAY_DOLLAR.darker(260), QColor("#ffffff"),
-                       bold=True, arrow="axis", outline=DAY_DOLLAR)
+                       bold=True, arrow="axis", outline=DAY_DOLLAR, tip=self._bought_tip(got, text))
+
+    @staticmethod
+    def _bought_tip(got, average):
+        """The bought price tag's tooltip: a table of the buys (shares and price) when they're known, and
+        their total and average when there are a few."""
+        buys = got.get("buys") or []
+        if not buys:
+            return "Average Bought Price"
+        rows = "".join(f"<tr><td align='right'>{n:,}</td><td>&nbsp;@&nbsp;</td><td align='right'>{fmt_axis(v)}</td></tr>"
+                       for n, v in buys)
+        total = sum(n for n, _ in buys)
+        if len(buys) == 1:
+            return f"Average Bought Price<table cellspacing='0'>{rows}</table>"
+        return (f"Average Bought Price<table cellspacing='0'>{rows}"
+                f"<tr><td align='right'><b>{total:,}</b></td><td>&nbsp;@&nbsp;</td>"
+                f"<td align='right'><b>{average}</b></td></tr></table>")
 
     def _draw_orders(self, p, price, py, orders):
         """Each open order: a line at its price across the chart, and a tag on it as in thinkorswim,
@@ -1283,7 +1301,7 @@ class CandleChart(DrawingsMixin, QWidget):
             if not off:
                 # its price on the right axis, as thinkorswim shows an order's: coloured as its tag
                 self._axis_tag(p, price.right() + 1, y, fmt_axis(value), color.darker(230), QColor("#ffffff"),
-                               bold=True, arrow="axis", outline=color)
+                               bold=True, arrow="axis", outline=color, tip=f"{side} Order Price")
                 p.setFont(f)
             text = f"{'BUY +' if side == 'BUY' else 'SELL -'}{shares} LMT"
             tw = fm.horizontalAdvance(text)
@@ -1414,10 +1432,10 @@ class CandleChart(DrawingsMixin, QWidget):
         tick = 0.0001 if value < 1 else 0.01
         return max(tick, round(round(value / tick) * tick, 4))
 
-    def _axis_tag(self, p, x, y, text, bg, fg, bold=False, arrow=None, outline=None):
+    def _axis_tag(self, p, x, y, text, bg, fg, bold=False, arrow=None, outline=None, tip=None):
         """A tag centered on y. Plain: starts at x, on the right axis. arrow: with a triangle point
         on its left side; "inside" ends at x (inside the chart), "axis" has its point at x.
-        outline: a border of that colour (none without)."""
+        outline: a border of that colour (none without). tip: its tooltip."""
         f = QFont(p.font())
         f.setBold(bold)
         p.setFont(f)
@@ -1459,6 +1477,8 @@ class CandleChart(DrawingsMixin, QWidget):
             p.drawText(r, Qt.AlignmentFlag.AlignCenter, text)
         f.setBold(False)
         p.setFont(f)
+        if tip:
+            self._tag_tips.append((QRectF(r), tip))
         return QPointF(x, y)    # with an arrow: its point
 
     def _marker(self, p, x, y, text, above, pane):
@@ -1716,6 +1736,8 @@ class CandleChart(DrawingsMixin, QWidget):
         if e.type() == QEvent.Type.ToolTip:
             tag = next((tip for _, _, r, tip in self._order_tags if r.contains(QPointF(e.pos()))), None)
             tag = tag or next((t[5] for t in self._alert_tags if t[2].contains(QPointF(e.pos()))), None)
+            # (the last drawn is on top)
+            tag = tag or next((tip for r, tip in reversed(self._tag_tips) if r.contains(QPointF(e.pos()))), None)
             if self.risk_icon is not None and self.dates and self._risk_rect().contains(e.pos()):
                 QToolTip.showText(e.globalPos(), self.risk_tip, self)
             elif tag:

@@ -3154,24 +3154,26 @@ class AtmTrades(QObject):
 
     def chart_bought(self, ticker, account=None):
         """The ticker's stocks owned in the account (the one chosen on the Monitor tab by default) and what a share
-        cost: {"price" (the buys' average, weighted by their shares), "shares"}, or None. The ATM trade's: its buy
+        cost: {"price" (the buys' average, weighted by their shares), "shares", "buys" ([(shares, price)] of each
+        fill; empty when not known)}, or None. The ATM trade's: its buy
         orders' fills (Schwab's prices; its buy price until they're read); else Schwab's position (bought outside
         the app)."""
         account = account or self.chosen_account()
         e = self.active(ticker)
         if e and (e.get("account") or self.chosen_account()) == account and self.remaining(e) > 0:
             orders = {o["id"]: o for o in self.schwab_orders.get(account, [])}
-            n, cost = 0, 0.0
+            n, cost, buys = 0, 0.0, []
             for oid in self.trade_order_ids(e, with_pl=False):
                 o = orders.get(oid)
                 if o and o.get("side") == "BUY" and int(o.get("filled") or 0) and o.get("fill_price"):
                     n += int(o["filled"])
                     cost += int(o["filled"]) * float(o["fill_price"])
+                    buys.append((int(o["filled"]), float(o["fill_price"])))
             price = cost / n if n else float(e.get("entry") or 0)
-            return {"price": price, "shares": self.remaining(e)} if price > 0 else None
+            return {"price": price, "shares": self.remaining(e), "buys": buys} if price > 0 else None
         for pos in self.positions.get(account, []):
             if pos.get("ticker") == ticker and pos.get("avg"):
-                return {"price": float(pos["avg"]), "shares": pos.get("shares")}
+                return {"price": float(pos["avg"]), "shares": pos.get("shares"), "buys": []}
         return None
 
     def _order_of_key(self, key):
