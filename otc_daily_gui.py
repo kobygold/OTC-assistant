@@ -72,7 +72,7 @@ from otc_update import Updater
 from otc_server_link import ServerLink, SharedData, set_link
 
 APP_NAME = "OTC Assistant"
-APP_VERSION = "2.7.381"
+APP_VERSION = "2.7.382"
 
 APP_DIR = Path(__file__).resolve().parent
 ORDER_LOG = APP_DIR / "order_log.txt"   # the Monitor tab's Order Log, kept between runs (this computer's)
@@ -1440,6 +1440,15 @@ class MainWindow(QMainWindow):
         row.addWidget(self.bought_show)
         row.addSpacing(16)
 
+        self.sold_show = QCheckBox("Sold price")
+        self.sold_show.setChecked(bool(self.settings.get("sold_show", True)))
+        self.sold_show.setToolTip(
+            "A violet dashed line and tag on the right axis at the price the ATM trade sold at (when it sold any):\n"
+            "the sells' average, weighted by their shares.")
+        self.sold_show.toggled.connect(self.on_sold_toggled)
+        row.addWidget(self.sold_show)
+        row.addSpacing(16)
+
         self.bid_ask_tags_show = QCheckBox("Bid/Ask tags")
         self.bid_ask_tags_show.setChecked(bool(self.settings.get("bid_ask_tags_show", True)))
         self.bid_ask_tags_show.setToolTip(
@@ -1519,6 +1528,7 @@ class MainWindow(QMainWindow):
         self.chart.show_last_tags = self.last_tags_show.isChecked()
         self.chart.show_bid_ask_tags = self.bid_ask_tags_show.isChecked()
         self.chart.show_bought = self.bought_show.isChecked()
+        self.chart.show_sold = self.sold_show.isChecked()
         self.chart.avg_period = self.avg_period.value()
         self.server.start()
         self.level2 = Level2Panel(self.settings, APP_DIR / "schwab_token.json", self.server,
@@ -1607,6 +1617,7 @@ class MainWindow(QMainWindow):
         atm_trades.changed.connect(self.on_atm_changed)
         self.chart.order_lines = self.chart_orders
         self.chart.bought_line = lambda ticker: self.checklist.atm.chart_bought(ticker)
+        self.chart.sold_line = lambda ticker: self.checklist.atm.chart_sold(ticker)
         self.level2.my_orders = atm_trades.chart_orders     # their green rows in Level II
         self.chart.cancel_order.connect(self.cancel_chart_order)
         self.chart.move_order.connect(self.move_chart_order)
@@ -2555,6 +2566,12 @@ class MainWindow(QMainWindow):
         self.settings["bought_show"] = checked
         save_settings(self.settings)
         self.chart.show_bought = checked
+        self.chart.update()
+
+    def on_sold_toggled(self, checked):
+        self.settings["sold_show"] = checked
+        save_settings(self.settings)
+        self.chart.show_sold = checked
         self.chart.update()
 
     def on_bid_ask_tags_toggled(self, checked):
@@ -4297,8 +4314,8 @@ class MainWindow(QMainWindow):
         chart.drawing_store = self.chart.drawing_store
         chart.order_lines = self.chart_orders
         chart.alert_lines = self.chart_alerts
-        chart.bought_line = self.chart.bought_line
-        for flag in ("show_expirations", "show_last_tags", "show_bid_ask_tags", "held", "show_bought"):
+        chart.bought_line, chart.sold_line = self.chart.bought_line, self.chart.sold_line
+        for flag in ("show_expirations", "show_last_tags", "show_bid_ask_tags", "held", "show_bought", "show_sold"):
             setattr(chart, flag, getattr(self.chart, flag))
         if chart.avg_period != self.chart.avg_period:
             chart.set_avg_period(self.chart.avg_period)

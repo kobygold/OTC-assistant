@@ -192,6 +192,7 @@ def expiration_days(first: date, last: date):
 # ------------------------------------------------------------------ widget ---
 
 ORDER_UP, ORDER_DOWN = QColor("#1f9d1f"), QColor("#d83a3a")    # open buy / sell order lines
+SOLD_LINE = QColor("#b46bff")       # the sold price's line and tag (violet: not an order's red / green, not bought's blue)
 
 
 class CandleChart(DrawingsMixin, QWidget):
@@ -257,6 +258,8 @@ class CandleChart(DrawingsMixin, QWidget):
         self.order_lines = None
         self.bought_line = None         # ticker -> {"price", "shares"} or None: what the stocks owned cost (a share)
         self.show_bought = True         # (the Bought price checkbox)
+        self.sold_line = None           # ticker -> as bought_line, of what the ATM trade sold at, or None
+        self.show_sold = True           # (the Sold price checkbox)
         self._order_tags = []       # (the x's rect, key, the tag's rect, tooltip) as last drawn
         self._tag_tips = []         # the right axis' tags with a tooltip, as last drawn: [(rect, tooltip)]
         self.order_drag = None      # a tag being dragged: {"key", "price" (its own), "to" (now)}
@@ -707,6 +710,7 @@ class CandleChart(DrawingsMixin, QWidget):
             self._draw_ask_legend(p, price, *legend)      # (over the Hi / Lo markers)
         self._tag_tips = []
         self._draw_bought(p, price, py)
+        self._draw_sold(p, price, py)
         self._draw_orders(p, price, py, orders)
         self._draw_alerts(p, price, py, vol, vy)
 
@@ -1234,32 +1238,43 @@ class CandleChart(DrawingsMixin, QWidget):
         line across the chart (DayVolDollar's blue) and its price on the right axis. Not when it's off
         the scale (it doesn't stretch it)."""
         got = self.bought_line(self.ticker) if self.show_bought and self.bought_line and self.ticker else None
+        self._draw_fill_line(p, price, py, got, DAY_DOLLAR, "Average Bought Price")
+
+    def _draw_sold(self, p, price, py):
+        """The price the ATM trade sold at (its sells' average, weighted by their shares): as the bought price's,
+        violet."""
+        got = self.sold_line(self.ticker) if self.show_sold and self.sold_line and self.ticker else None
+        self._draw_fill_line(p, price, py, got, SOLD_LINE, "Average Sold Price")
+
+    def _draw_fill_line(self, p, price, py, got, color, title):
+        """A dashed line across the chart at got's price and its tag on the right axis (tooltip: title and the
+        fills). Not when it's off the scale (it doesn't stretch it)."""
         if not got or not got.get("price"):
             return
         y = round(py(got["price"])) + 0.5
         if not price.top() + 1 < y < price.bottom() - 1:
             return
-        p.setPen(QPen(DAY_DOLLAR, 1, Qt.PenStyle.DashLine))
+        p.setPen(QPen(color, 1, Qt.PenStyle.DashLine))
         p.drawLine(QPointF(price.left() + 1, y), QPointF(price.right() - 1, y))
         # (an average has more digits than a price: up to 5 decimals - 0.01563 -, never fewer than the axis' 4)
         text = f"{got['price']:.5f}".rstrip("0")
         text = text + "0" * max(0, 4 - len(text.partition(".")[2]))
-        self._axis_tag(p, price.right() + 1, y, text, DAY_DOLLAR.darker(260), QColor("#ffffff"),
-                       bold=True, arrow="axis", outline=DAY_DOLLAR, tip=self._bought_tip(got, text))
+        self._axis_tag(p, price.right() + 1, y, text, color.darker(260), QColor("#ffffff"),
+                       bold=True, arrow="axis", outline=color, tip=self._fills_tip(got, text, title))
 
     @staticmethod
-    def _bought_tip(got, average):
-        """The bought price tag's tooltip: a table of the buys (shares and price) when they're known, and
+    def _fills_tip(got, average, title):
+        """A bought / sold price tag's tooltip: a table of the fills (shares and price) when they're known, and
         their total and average when there are a few."""
         buys = got.get("buys") or []
         if not buys:
-            return "Average Bought Price"
+            return title
         rows = "".join(f"<tr><td align='right'>{n:,}</td><td>&nbsp;@&nbsp;</td><td align='right'>{fmt_axis(v)}</td></tr>"
                        for n, v in buys)
         total = sum(n for n, _ in buys)
         if len(buys) == 1:
-            return f"Average Bought Price<table cellspacing='0'>{rows}</table>"
-        return (f"Average Bought Price<table cellspacing='0'>{rows}"
+            return f"{title}<table cellspacing='0'>{rows}</table>"
+        return (f"{title}<table cellspacing='0'>{rows}"
                 f"<tr><td align='right'><b>{total:,}</b></td><td>&nbsp;@&nbsp;</td>"
                 f"<td align='right'><b>{average}</b></td></tr></table>")
 
