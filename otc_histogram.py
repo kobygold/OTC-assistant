@@ -11,8 +11,8 @@ each go to their own price (the stream has them)."""
 
 import math
 
-from PyQt6.QtCore import QRectF, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QFont
+from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap, QPolygonF
 from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QHBoxLayout, QHeaderView, QLabel, QPushButton, QStyledItemDelegate,
                              QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
@@ -88,27 +88,68 @@ class BarDelegate(QStyledItemDelegate):
             p.restore()
 
 
+def triangle(p, x, cy, w, h, color, left=True):
+    """A small even triangle (the ◀ / ▶ glyph is the emoji font's on Windows: blurred, lopsided), its box from x,
+    centred on cy, pointing left (else right)."""
+    tip, base = (x, x + w) if left else (x + w, x)
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(color))
+    p.drawPolygon(QPolygonF([QPointF(tip, cy), QPointF(base, cy - h / 2), QPointF(base, cy + h / 2)]))
+    p.restore()
+
+
+def arrow_icon(left):
+    """The day buttons' ◀ / ▶: a drawn triangle (light; gray when the button is disabled)."""
+    icon = QIcon()
+    for mode, color in ((QIcon.Mode.Normal, "#e8e8e8"), (QIcon.Mode.Disabled, "#5a5f66")):
+        pm = QPixmap(24, 24)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        triangle(p, 7, 12, 10, 12, color, left)
+        p.end()
+        icon.addPixmap(pm, mode)
+    return icon
+
+
 class PriceDelegate(QStyledItemDelegate):
-    """The Price column: as any cell, but the Bid's and Ask's step (both in one) has "◀Bid" green and "Ask" red
-    after its price, as their own cells have them."""
+    """The Price column: the price, then a drawn ◀ (the last price's, the Bid's and the Ask's) and "Bid" / "Ask"
+    after it; the Bid's and Ask's step (both in one) has "Bid" green and "Ask" red, as their own cells have them."""
 
     def paint(self, p, option, index):
-        if not index.data(BOTH):
+        text = index.data(Qt.ItemDataRole.DisplayRole) or ""
+        if " ◀" not in text:
             super().paint(p, option, index)
             return
         bg = index.data(Qt.ItemDataRole.BackgroundRole)
         if bg is not None:
             p.fillRect(option.rect, bg)
-        price = index.data(Qt.ItemDataRole.DisplayRole).split(" ")[0]
+        price, _, side = text.partition(" ◀")
+        fg = index.data(Qt.ItemDataRole.ForegroundRole)
+        fg = fg.color() if hasattr(fg, "color") else QColor(fg) if fg is not None else QColor("#d8d8d8")
+        if index.data(BOTH):
+            parts = [(price, QColor("#ffffff")), (None, QColor("#ffffff")), ("Bid", QColor(BID_TEXT)),
+                     ("/", QColor("#d8d8d8")), ("Ask", QColor(ASK_TEXT))]
+        else:
+            parts = [(price, fg), (None, fg)] + ([(side, fg)] if side else [])
         fm = option.fontMetrics
         x = option.rect.left() + 4
+        cy = option.rect.center().y() + 0.5
         p.save()
         p.setFont(option.font)
-        for text, color in ((price + " ◀", "#ffffff"), ("Bid", BID_TEXT), ("/", "#d8d8d8"), ("Ask", ASK_TEXT)):
-            p.setPen(QColor(color))
-            r = QRectF(x, option.rect.top(), fm.horizontalAdvance(text) + 1, option.rect.height())
-            p.drawText(r, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
-            x += fm.horizontalAdvance(text)
+        for part, color in parts:
+            if part is None:        # the ◀: a space, the triangle, a hair after it
+                h = max(7, round(fm.ascent() * 0.62))
+                w = round(h * 0.85)
+                x += fm.horizontalAdvance(" ")
+                triangle(p, x, cy, w, h, color)
+                x += w + 2
+                continue
+            p.setPen(color)
+            r = QRectF(x, option.rect.top(), fm.horizontalAdvance(part) + 1, option.rect.height())
+            p.drawText(r, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, part)
+            x += fm.horizontalAdvance(part)
         p.restore()
 
 
@@ -134,8 +175,10 @@ class HistogramTable(QWidget):
         col.setContentsMargins(2, 2, 2, 2)
         col.setSpacing(2)
 
-        def button(text, tip, slot):
+        def button(text, tip, slot, icon=None):
             b = QPushButton(text)
+            if icon is not None:
+                b.setIcon(icon)
             b.setFixedSize(44, 20)
             b.setStyleSheet("QPushButton { padding: 0px; }")     # (the app's 12px padding: no room for it)
             b.setToolTip(tip)
@@ -155,12 +198,12 @@ class HistogramTable(QWidget):
                                lambda: self.set_collapsed(not self.collapsed, by_hand=True))
         self.fold_btn.setStyleSheet("QPushButton { padding: 0px; font-weight: bold; font-size: 15px; }")
         col.addSpacing(24)      # (the day and step selectors: lower, apart from the fold button)
-        self.prev_btn = button("◀", "The day before", lambda: self.move_day(-1))
+        self.prev_btn = button("", "The day before", lambda: self.move_day(-1), arrow_icon(True))
         self.day_label = label("The day shown")
         bold = QFont(self.day_label.font())
         bold.setBold(True)
         self.day_label.setFont(bold)
-        self.next_btn = button("▶", "The day after", lambda: self.move_day(1))
+        self.next_btn = button("", "The day after", lambda: self.move_day(1), arrow_icon(False))
         col.addSpacing(10)
         button("+", f"A larger price step (by {STEP:.4f})", lambda: self.change_step(1))
         self.step_label = label("The price step: each row's prices")
