@@ -1280,7 +1280,7 @@ class CandleChart(DrawingsMixin, QWidget):
         return i if i < len(self.dates) and self.dates[i] == day else None
 
     def _draw_fill_marks(self, p, price, y, fills, color, verb):
-        """A diamond with a $ in it on the bought / sold line at each candle a fill was in (a few in one: one
+        """A diamond (filled) with a $ in it on the bought / sold line at each candle a fill was in (a few in one: one
         diamond); its tooltip: those fills (shares, price, time)."""
         at = {}
         for f in fills:
@@ -1299,38 +1299,45 @@ class CandleChart(DrawingsMixin, QWidget):
         for i, here in sorted(at.items()):
             x = round(self._x(i, price)) + 0.5
             p.setPen(QPen(color, 1.2))
-            p.setBrush(color.darker(220))
+            p.setBrush(color)           # (filled: its outline's colour)
             p.drawPolygon(QPolygonF([QPointF(x, y - r), QPointF(x + r, y), QPointF(x, y + r), QPointF(x - r, y)]))
             p.setPen(QColor("#ffffff"))
             p.drawText(QRectF(x - r, y - r, 2 * r, 2 * r + 1), Qt.AlignmentFlag.AlignCenter, "$")
             lines = []
             for f in here:
-                try:
-                    t = datetime.strptime(str(f["time"])[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
-                    from otc_intraday import israel_time
-                    when = israel_time(t.timestamp() * 1000).strftime("%m/%d %H:%M")
-                except (ValueError, KeyError):
-                    when = ""
+                when = self._fill_time(f.get("time"))
                 lines.append(f"{verb} {int(f.get('shares') or 0):,} @ {fmt_axis(float(f.get('price') or 0))}"
                              + (f"  ({when})" if when else ""))
             self._tag_tips.append((QRectF(x - r, y - r, 2 * r, 2 * r), "\n".join(lines)))
         p.restore()
 
     @staticmethod
-    def _fills_tip(got, average, title):
-        """A bought / sold price tag's tooltip: a table of the fills (shares and price) when they're known, and
-        their total and average when there are a few."""
-        buys = got.get("buys") or []
-        if not buys:
+    def _fill_time(when):
+        """A fill's time (Schwab's, UTC) as Israel time "12/28 17:31", "" if not one."""
+        try:
+            t = datetime.strptime(str(when)[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+        except ValueError:
+            return ""
+        from otc_intraday import israel_time
+        return israel_time(t.timestamp() * 1000).strftime("%m/%d %H:%M")
+
+    @classmethod
+    def _fills_tip(cls, got, average, title):
+        """A bought / sold price tag's tooltip: a table of the fills (shares, price, date and time) when they're known
+        (else the orders' shares and prices), and their total and average when there are a few."""
+        fills = sorted(got.get("fills") or [], key=lambda f: str(f.get("time") or ""))
+        rows = ([(int(f.get("shares") or 0), float(f.get("price") or 0), cls._fill_time(f.get("time"))) for f in fills]
+                or [(n, v, "") for n, v in got.get("buys") or []])
+        if not rows:
             return title
-        rows = "".join(f"<tr><td align='right'>{n:,}</td><td>&nbsp;@&nbsp;</td><td align='right'>{fmt_axis(v)}</td></tr>"
-                       for n, v in buys)
-        total = sum(n for n, _ in buys)
-        if len(buys) == 1:
-            return f"{title}<table cellspacing='0'>{rows}</table>"
-        return (f"{title}<table cellspacing='0'>{rows}"
-                f"<tr><td align='right'><b>{total:,}</b></td><td>&nbsp;@&nbsp;</td>"
-                f"<td align='right'><b>{average}</b></td></tr></table>")
+        cell = "<td>&nbsp;@&nbsp;</td>"
+        html = "".join(f"<tr><td align='right'>{n:,}</td>{cell}<td align='right'>{fmt_axis(v)}</td>"
+                       f"<td>&nbsp;&nbsp;{when}</td></tr>" for n, v, when in rows)
+        if len(rows) > 1:
+            total = sum(n for n, _, _ in rows)
+            html += (f"<tr><td align='right'><b>{total:,}</b></td>{cell}"
+                     f"<td align='right'><b>{average}</b></td><td></td></tr>")
+        return f"{title}<table cellspacing='0'>{html}</table>"
 
     def _draw_orders(self, p, price, py, orders):
         """Each open order: a line at its price across the chart, and a tag on it as in thinkorswim,
