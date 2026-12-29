@@ -1337,7 +1337,7 @@ class CandleChart(DrawingsMixin, QWidget):
         if len(rows) > 1:
             total = sum(n for n, _, _ in rows)
             html += (f"<tr><td align='right'><b>{total:,}</b></td>{cell}"
-                     f"<td align='right'><b>{average}</b></td><td></td></tr>")
+                     f"<td align='right'><b>{average}</b></td><td nowrap>&nbsp;&nbsp;- Average&nbsp;&nbsp;</td></tr>")
         return f"<p style='white-space:pre'>{title}</p><table cellspacing='0'>{html}</table>"
 
     def _draw_orders(self, p, price, py, orders):
