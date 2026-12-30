@@ -371,7 +371,7 @@ class MoneyChart(QWidget):
         if vals is None:
             when, vals = self.segments[-1][2], self.points[-1][1:]
         t = israel_time(when)
-        rows = [("L2 Total Money", None),
+        rows = [
                 (f"{DAY_NAMES[t.weekday()]} {t:%Y/%m/%d %H:%M:%S}", None),
                 (f"Bid  ${vals[0]:,.0f}", BID), (f"Ask  ${vals[1]:,.0f}", ASK)]
         row_h = fm.height() + 2
