@@ -2,7 +2,7 @@
 otc_depth_chart.py - The L2 Depth tab under the chart: the whole Level II of the chart's ticker through every day
 the record keeps (otc_recorder.KEEP_DAYS), as a heat map: the time across, the price up (a log scale), each price's
 size then - the asks red, the bids green, the more the brighter (a log scale too: OTC sizes go from 100 to tens of
-millions) - in shares or in dollars (the button on the top right, remembered). Thin lines: the best bid (bright green) and ask (orange).
+millions) - in shares or in dollars (the button on the top right, remembered). Thin lines: the best bid and ask.
 
 The days as the L2 Money tab's (otc_money_chart: side by side, each its regular session from 30 seconds after the
 open; the same mouse: the wheel zooms the time, a drag pans it, a ruler dragged zooms its axis, with Ctrl pans it, a
@@ -29,7 +29,7 @@ from otc_intraday import israel_time
 from otc_money_chart import (AXIS_TEXT, BG, BORDER, CROSS, DAY_NAMES, GRID, RIGHT_W, MoneyChart, fmt_money,
                              lay_out, nice_step)
 
-BEST_BID, BEST_ASK = QColor("#39ff14"), QColor("#ff9800")     # the best bid / ask lines: bright green, orange
+BEST_BID, BEST_ASK = QColor("#b4ffb4"), QColor("#ffb4b4")     # the best bid / ask lines (over the heat: light)
 # the heat's colors, dark to bright: (where 0..1, (r, g, b))
 # (the brightest still red / green: not white, which side it is shows)
 ASK_RAMP = ((0.0, (55, 0, 0)), (0.45, (165, 25, 25)), (0.8, (255, 60, 60)), (1.0, (255, 150, 130)))
