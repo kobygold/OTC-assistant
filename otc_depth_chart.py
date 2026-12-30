@@ -8,7 +8,8 @@ The days as the L2 Money tab's (otc_money_chart: side by side, each its regular 
 open; the same mouse: the wheel zooms the time, a drag pans it, a ruler dragged zooms its axis, with Ctrl pans it, a
 double click fits). A pixel column shows the most each price had during its time (an offer up for a moment still
 shows). The legend: the time under the mouse, the best bid / ask then, and the price under the mouse - its size and
-its market makers.
+its market makers. The MM filter (top right, by the units button): one market maker's sizes only in full color (the
+scale its own), the rest of the book dimmed; the legend has its bid / ask then.
 
 depth_events(folder, ticker, day): [(millis, bids, asks)] each change of the book: bids / asks ((price, shares,
 ((mm, size), ...)), ...) best first (the services' books merged; an ask far above the others / a bid far below them
@@ -21,7 +22,7 @@ from bisect import bisect_right
 import numpy as np
 from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPen
-from PyQt6.QtWidgets import QToolButton
+from PyQt6.QtWidgets import QComboBox, QToolButton
 
 from otc_ask_lines import FAR_ASK, l2_lines
 from otc_chart import fmt_axis, fmt_shares
@@ -37,6 +38,8 @@ BID_RAMP = ((0.0, (0, 45, 0)), (0.45, (20, 135, 20)), (0.8, (31, 215, 31)), (1.0
 HEAT_RANGE = 1e4        # the dimmest color: this many times less than the brightest (sizes below it: dimmest)
 LABEL_PX = 36           # the price axis: a label about every this many pixels
 MAX_MAKERS = 6          # the legend: this many market makers of the price under the mouse at most
+MM_DIM = 0.25           # a market maker chosen (the MM filter): the others' heat this bright
+ALL_MMS = "All MMs"
 
 
 def _merge(books, side):
@@ -134,13 +137,18 @@ class DepthData:
             self.half = self.prices * 0.005
         self.half_of = dict(zip(prices, self.half.tolist()))
         starts, counts, sides, pidx, shares = [], [], [], [], []
+        by_mm = {}          # mm -> ([flat level index], [its size there])
         self.best_bid = np.full(n, np.nan)
         self.best_ask = np.full(n, np.nan)
         for k, (_, bids, asks) in enumerate(self.books):
             starts.append(len(sides))
             counts.append(len(bids) + len(asks))
             for s, levels in ((0, bids), (1, asks)):
-                for price, size, _ in levels:
+                for price, size, makers in levels:
+                    for mm, part in makers:
+                        got = by_mm.setdefault(mm, ([], []))
+                        got[0].append(len(sides))
+                        got[1].append(part)
                     sides.append(s)
                     pidx.append(index[price])
                     shares.append(size)
@@ -154,6 +162,19 @@ class DepthData:
         self.lv_pidx = np.array(pidx, dtype=np.int64)
         self.lv_shares = np.array(shares, dtype=float)
         self.lv_dollars = self.lv_shares * (self.prices[self.lv_pidx] if len(pidx) else 0.0)
+        self.by_mm = {mm: (np.array(i, dtype=np.int64), np.array(v, dtype=float)) for mm, (i, v) in by_mm.items()}
+        # the market makers, the most often in the book first (the MM filter's list)
+        self.makers = sorted(self.by_mm, key=lambda mm: (-len(self.by_mm[mm][0]), mm))
+
+    def mm_values(self, mm, dollars):
+        """A market maker's size at each flat level (0: not there), in shares or dollars (kept: the drawing's)."""
+        cache = self.__dict__.setdefault("_mm_cache", {})
+        if (mm, dollars) in cache:
+            return cache[(mm, dollars)]
+        out = cache[(mm, dollars)] = np.zeros(len(self.lv_shares))
+        idx, sizes = self.by_mm.get(mm, (np.array([], dtype=np.int64), np.array([])))
+        out[idx] = sizes * (self.prices[self.lv_pidx[idx]] if dollars else 1.0)
+        return out
 
 
 def prepare_depth(days):
@@ -181,7 +202,37 @@ class DepthChart(MoneyChart):
                                      "border-radius: 3px; padding: 1px 6px; font-size: 8pt; } "
                                      "QToolButton:hover { background: #2a3440; }")
         self.units_btn.clicked.connect(self.toggle_units)
+        self.mm = None              # the market maker chosen (the MM filter), None: all
+        self.mm_box = QComboBox(self)
+        self.mm_box.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.mm_box.setToolTip("MM filter: one market maker's sizes in full color, the rest of the book dimmed "
+                               "(the most often in the book first)")
+        self.mm_box.setStyleSheet("QComboBox { background: #1d2329; color: #d8d8d8; border: 1px solid #3a3a3a; "
+                                  "border-radius: 3px; padding: 1px 6px; font-size: 8pt; } "
+                                  "QComboBox:hover { background: #2a3440; }")
+        self.mm_box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.mm_box.setMaxVisibleItems(25)
+        self.mm_box.addItem(ALL_MMS)
+        self.mm_box.currentTextChanged.connect(self.choose_mm)
         self._show_units()
+
+    def choose_mm(self, text):
+        self.mm = None if text in ("", ALL_MMS) else text
+        self._cache = None
+        self.update()
+
+    def _fill_makers(self):
+        """The MM filter's list: this data's market makers (the one chosen kept when still there)."""
+        makers = self.data.makers if self.data is not None else []
+        keep = self.mm if self.mm in makers else None
+        self.mm_box.blockSignals(True)
+        self.mm_box.clear()
+        self.mm_box.addItems([ALL_MMS] + makers)
+        self.mm_box.setCurrentText(keep or ALL_MMS)
+        self.mm_box.blockSignals(False)
+        self.mm = keep
+        self.mm_box.adjustSize()
+        self._place_button()
 
     def toggle_units(self):
         self.units = "dollars" if self.units == "shares" else "shares"
@@ -197,6 +248,8 @@ class DepthChart(MoneyChart):
     def _place_button(self):
         plot = self._plot()
         self.units_btn.move(int(plot.right() - self.units_btn.width() - 6), int(plot.top() + 5))
+        self.mm_box.move(int(self.units_btn.x() - self.mm_box.width() - 4),
+                         int(plot.top() + 5 + (self.units_btn.height() - self.mm_box.height()) / 2))
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -216,11 +269,13 @@ class DepthChart(MoneyChart):
             self.view = self.y_zoom = None
         elif self.view is not None and self.view[1] > self.total_u:
             self.view = None
+        self._fill_makers()
         self.message = "" if self.points else f"No Level II recorded for {ticker} in the trading hours of the days kept."
         self.update()
 
     def clear(self, message=""):
         self.data, self._cache = None, None
+        self._fill_makers()
         super().clear(message)
 
     # ---- the heat map ----
@@ -264,50 +319,69 @@ class DepthChart(MoneyChart):
         keep = (pidx >= p_lo) & (pidx < p_hi)
         lv, col, pidx = lv[keep], col[keep], pidx[keep] - p_lo
         npr = max(p_hi - p_lo, 0)
-        grid = np.zeros((2, npr + 1, w), dtype=np.float32)        # (a zero row at the end: reduceat's)
-        values = (d.lv_dollars if self.units == "dollars" else d.lv_shares)[lv]
-        np.maximum.at(grid, (d.lv_side[lv], pidx, col), values)
-        # the image's rows: the prices in each (the most of them), else a price whose band has the row's middle
+        dollars = self.units == "dollars"
+        values = (d.lv_dollars if dollars else d.lv_shares)[lv]
+        rest = None
+        if self.mm:         # (the MM filter: its sizes in full, the rest of the book dimmed)
+            mine = d.mm_values(self.mm, dollars)[lv]
+            values, rest = mine, values - mine
         edges = hi - np.arange(h + 1) * (hi - lo) / h          # (top first: falling)
-        logp = d.log_prices[p_lo:p_hi]
-        i_lo = np.searchsorted(logp, edges[1:], "left")
-        i_hi = np.searchsorted(logp, edges[:-1], "right")
-        rows = np.zeros((2, h, w), dtype=np.float32)
-        full = np.nonzero(i_hi > i_lo)[0]
-        if len(full):
-            order = full[np.argsort(i_lo[full])]
-            idx = np.empty(len(order) * 2, dtype=np.int64)
-            idx[0::2], idx[1::2] = i_lo[order], i_hi[order]
-            reduced = np.maximum.reduceat(grid, idx, axis=1)[:, 0::2, :]
-            rows[:, order, :] = reduced
-        empty = np.nonzero(i_hi <= i_lo)[0]
-        if len(empty) and npr:
-            mid = 10 ** ((edges[empty] + edges[empty + 1]) / 2)
-            prices = d.prices[p_lo:p_hi]
-            half = d.half[p_lo:p_hi]
-            j = np.clip(np.searchsorted(prices, mid), 0, npr - 1)
-            jm = np.clip(j - 1, 0, npr - 1)
-            near = np.where(np.abs(prices[jm] - mid) < np.abs(prices[j] - mid), jm, j)
-            inside = np.abs(prices[near] - mid) <= half[near]
-            rows[:, empty[inside], :] = grid[:, near[inside], :]
-        # a price thinner than a pixel row: shown 3 rows high (the rows next to it, when empty) - visible
-        for s in (0, 1):
-            v = rows[s]
-            up, down = np.zeros_like(v), np.zeros_like(v)
-            up[:-1], down[1:] = v[1:], v[:-1]
-            rows[s] = np.where(v > 0, v, np.maximum(up, down))
+
+        def rows_of(vals):
+            """(2, h, w): each side's size at each pixel."""
+            grid = np.zeros((2, npr + 1, w), dtype=np.float32)        # (a zero row at the end: reduceat's)
+            np.maximum.at(grid, (d.lv_side[lv], pidx, col), vals)
+            # the image's rows: the prices in each (the most of them), else a price whose band has the row's middle
+            logp = d.log_prices[p_lo:p_hi]
+            i_lo = np.searchsorted(logp, edges[1:], "left")
+            i_hi = np.searchsorted(logp, edges[:-1], "right")
+            rows = np.zeros((2, h, w), dtype=np.float32)
+            full = np.nonzero(i_hi > i_lo)[0]
+            if len(full):
+                order = full[np.argsort(i_lo[full])]
+                idx = np.empty(len(order) * 2, dtype=np.int64)
+                idx[0::2], idx[1::2] = i_lo[order], i_hi[order]
+                rows[:, order, :] = np.maximum.reduceat(grid, idx, axis=1)[:, 0::2, :]
+            empty = np.nonzero(i_hi <= i_lo)[0]
+            if len(empty) and npr:
+                mid = 10 ** ((edges[empty] + edges[empty + 1]) / 2)
+                prices = d.prices[p_lo:p_hi]
+                half = d.half[p_lo:p_hi]
+                j = np.clip(np.searchsorted(prices, mid), 0, npr - 1)
+                jm = np.clip(j - 1, 0, npr - 1)
+                near = np.where(np.abs(prices[jm] - mid) < np.abs(prices[j] - mid), jm, j)
+                inside = np.abs(prices[near] - mid) <= half[near]
+                rows[:, empty[inside], :] = grid[:, near[inside], :]
+            # a price thinner than a pixel row: shown 3 rows high (the rows next to it, when empty) - visible
+            for s in (0, 1):
+                v = rows[s]
+                up, down = np.zeros_like(v), np.zeros_like(v)
+                up[:-1], down[1:] = v[1:], v[:-1]
+                rows[s] = np.where(v > 0, v, np.maximum(up, down))
+            return rows
+
+        rows = rows_of(values)
+        dim = rows_of(rest) if rest is not None else None
         # the colors: a log scale from the brightest (nearly: a few walls don't dim the rest) down HEAT_RANGE times
+        # (the market maker chosen: its own sizes' scale)
         nonzero = rows[rows > 0]
+        if not len(nonzero) and dim is not None:
+            nonzero = dim[dim > 0]
         top = float(np.percentile(nonzero, 99.5)) if len(nonzero) else 1.0
         floor = top / HEAT_RANGE
         rgb = np.zeros((h, w, 3))
         for s, stops in ((1, ASK_RAMP), (0, BID_RAMP)):
-            v = rows[s]
-            got = v > 0
-            t = np.clip((np.log10(np.maximum(v, floor)) - math.log10(floor)) / math.log10(HEAT_RANGE), 0, 1)
-            r, g, b = _ramp(t, stops)
-            for c, arr in enumerate((r, g, b)):
-                rgb[:, :, c] += np.where(got, arr, 0)
+            for layer, bright in ((rows, 1.0), (dim, MM_DIM)):
+                if layer is None:
+                    continue
+                v = layer[s]
+                got = v > 0
+                if layer is dim:
+                    got &= ~(rows[s] > 0)
+                t = np.clip((np.log10(np.maximum(v, floor)) - math.log10(floor)) / math.log10(HEAT_RANGE), 0, 1)
+                r, g, b = _ramp(t, stops)
+                for c, arr in enumerate((r, g, b)):
+                    rgb[:, :, c] += np.where(got, arr * bright, 0)
         rgb = np.clip(rgb, 0, 255).astype(np.uint32)
         img = 0xFF000000 | (rgb[:, :, 0] << 16) | (rgb[:, :, 1] << 8) | rgb[:, :, 2]
         # the best bid / ask at each column's end (the book then), its y; none between the days
@@ -323,7 +397,7 @@ class DepthChart(MoneyChart):
 
     def _image(self, plot, u0, u1, lo, hi):
         w, h = max(int(plot.width()) - 2, 1), max(int(plot.height()) - 2, 1)
-        key = (w, h, u0, u1, lo, hi, self.units, id(self.data))
+        key = (w, h, u0, u1, lo, hi, self.units, self.mm, id(self.data))
         if self._cache is None or self._cache[0] != key:
             arr, lines = self._render(w, h, u0, u1, lo, hi)
             arr = np.ascontiguousarray(arr)
@@ -448,13 +522,21 @@ class DepthChart(MoneyChart):
         rows = [(f"{DAY_NAMES[t.weekday()]} {t:%Y/%m/%d %H:%M:%S}", None),
                 (f"Bid  {fmt_axis(bb) if not np.isnan(bb) else '-'}", BEST_BID),
                 (f"Ask  {fmt_axis(ba) if not np.isnan(ba) else '-'}", BEST_ASK)]
+        if self.mm:         # (the MM filter: its own bid / ask then)
+            _, bids, asks = d.books[k]
+            quotes = []
+            for name, levels in (("Bid", bids), ("Ask", asks)):
+                got = next(((lv[0], sz) for lv in levels for mm, sz in lv[2] if mm == self.mm), None)
+                quotes.append(f"{name} {fmt_axis(got[0])} {fmt_shares(got[1])}" if got else f"{name} -")
+            rows.append((f"{self.mm}:  " + "  \u00b7  ".join(quotes), QColor("#ffffff")))
         if level is not None:
             name, (price, shares, makers) = level
             color = QColor("#ff4b4b") if name == "Ask" else QColor("#1fc41f")
             rows.append((f"{name} {fmt_axis(price)}:  {fmt_shares(shares)} shares  ({fmt_money(price * shares)})",
                          color))
             for mm, size in makers[:MAX_MAKERS]:
-                rows.append((f"    {mm}  {fmt_shares(size)}", None))
+                mark = "  \u25ba " if mm == self.mm else "    "
+                rows.append((f"{mark}{mm}  {fmt_shares(size)}", None))
             if len(makers) > MAX_MAKERS:
                 rows.append((f"    +{len(makers) - MAX_MAKERS} more", None))
         row_h = fm.height() + 2
