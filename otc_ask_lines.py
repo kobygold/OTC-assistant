@@ -8,7 +8,7 @@ changed (the record's "L2" lines; the books of each service merged).
 ask_slots(events, times): the asks at the end of each candle's minute (the 1D view's Israel times).
 money_events(folder, ticker, day): [(millis, bid $, ask $)]: the L2 Total Money - the sum of price x size of
 every offer on each side (an ask far above the others - a placeholder offer, like OTCN's at 1.00 - left out).
-money_slots(events, times): (bid $, ask $) at the end of each candle's minute.
+(the L2 Money tab under the chart: otc_money_chart)
 AskLinesLoader: reads them in a thread (the days before today read once).
 """
 
@@ -122,20 +122,6 @@ def money_events(folder, ticker, day, lines=None):
     return out
 
 
-def money_slots(events, times):
-    """(bid $, ask $) for each candle (times: its minute's Israel time, oldest first): as the minute ended; None before
-    the record has any."""
-    stamped = [(israel_time(t), b, a) for t, b, a in events]
-    out, j, now = [], 0, None
-    for start in times:
-        end = start + timedelta(minutes=1)
-        while j < len(stamped) and stamped[j][0] < end:
-            now = stamped[j][1:]
-            j += 1
-        out.append(now)
-    return out
-
-
 def ask_slots(events, times):
     """{mm: price} for each candle (times: its minute's Israel time, oldest first): each market maker's lowest ask
     during its minute - the ask it had as the minute started, and each one it had in it (an offer taken or pulled
@@ -168,9 +154,8 @@ def colors_for(slots, known=None):
 
 
 class AskLinesLoader(QObject):
-    """done(kind, ticker, times, slots) in the GUI thread: kind "asks": the asks of each of the 1D view's candles
-    (ask_slots); "money": the L2 Total Money of each (money_slots)."""
-    done = pyqtSignal(str, str, list, list)
+    """done(ticker, times, slots) in the GUI thread: the asks of each of the 1D view's candles."""
+    done = pyqtSignal(str, list, list)
 
     def __init__(self, folder, parent=None):
         super().__init__(parent)
@@ -178,23 +163,22 @@ class AskLinesLoader(QObject):
         self.cache = {}         # (ticker, day) -> events, for the days before the newest one (they don't change)
         self.lock = threading.Lock()
 
-    def request(self, ticker, times, days, kind="asks"):
-        """days: the market days of the candles (YYYY-MM-DD), oldest first; kind: "asks" or "money"."""
-        threading.Thread(target=self._run, args=(kind, ticker, list(times), list(days)), daemon=True).start()
+    def request(self, ticker, times, days):
+        """days: the market days of the candles (YYYY-MM-DD), oldest first."""
+        threading.Thread(target=self._run, args=(ticker, list(times), list(days)), daemon=True).start()
 
-    def _run(self, kind, ticker, times, days):
-        events_of, slots_of = (money_events, money_slots) if kind == "money" else (ask_events, ask_slots)
+    def _run(self, ticker, times, days):
         try:
             events = []
             for n, day in enumerate(days):
                 with self.lock:
-                    cached = self.cache.get((kind, ticker, day))
+                    cached = self.cache.get((ticker, day))
                 if cached is None:
-                    cached = events_of(self.folder, ticker, day)
+                    cached = ask_events(self.folder, ticker, day)
                     if n < len(days) - 1:
                         with self.lock:
-                            self.cache[(kind, ticker, day)] = cached
+                            self.cache[(ticker, day)] = cached
                 events += cached
-            self.done.emit(kind, ticker, times, slots_of(events, times))
+            self.done.emit(ticker, times, ask_slots(events, times))
         except Exception:
-            self.done.emit(kind, ticker, times, [])
+            self.done.emit(ticker, times, [])

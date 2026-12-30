@@ -129,16 +129,6 @@ def fmt_date(d: date, with_year=True) -> str:
     return f"{d.month}/{d.day}/{d.year % 100:02d}" if with_year else f"{d.month}/{d.day}"
 
 
-def fmt_money(v: float) -> str:
-    """Dollars, short: $950, $7.5K, $12.5K, $1.25M."""
-    v = max(0.0, v)
-    if v >= 1e6:
-        return f"${v / 1e6:.2f}M"
-    if v >= 1e3:
-        return f"${v / 1e3:.1f}K"
-    return f"${v:,.0f}"
-
-
 def nice_step(span: float, target: int) -> float:
     if span <= 0:
         return 1.0
@@ -202,7 +192,6 @@ def expiration_days(first: date, last: date):
 # ------------------------------------------------------------------ widget ---
 
 ORDER_UP, ORDER_DOWN = QColor("#1f9d1f"), QColor("#d83a3a")    # open buy / sell order lines
-MONEY_BID, MONEY_ASK = QColor("#1fc41f"), QColor("#ff4b4b")     # the L2 Total Money's Bid / Ask lines
 SOLD_LINE = QColor("#ff6eb4")       # the sold price's line and tag (pink: not an order's red / green, bought's blue, the bounce's violet)
 
 
@@ -245,8 +234,6 @@ class CandleChart(DrawingsMixin, QWidget):
         self.show_ask_lines = False    # 1D view: each market maker's ask, a line of its color (otc_ask_lines)
         self.ask_lines = None          # (ticker, the candles' times, [{mm: ask} or None per candle], {mm: color})
         self.ask_focus = None          # (ticker, mm): the market maker highlighted (a click on it in the legend)
-        self.show_money = False        # 1D view: the L2 Total Money (each side's price x size, added) instead of candles
-        self.money = None              # (ticker, the candles' times, [(bid $, ask $) or None per candle])
         self._legend_rects = []        # [(QRectF, mm)]: the legend's rows, as last drawn
         self.risk_icon = None
         self._title_rect = QRectF()     # the ticker's box (top left): a click copies the ticker
@@ -548,16 +535,9 @@ class CandleChart(DrawingsMixin, QWidget):
             if 0 <= idx < len(self.dates) and price.left() <= self.mouse.x() <= price.right():
                 hover = idx
 
-        # Price scale for the visible candles (the L2 Total Money: its dollars instead)
-        clean = self.clean_lines is not None    # (the screenshot: none of the lines and labels)
-        money = self._money_now() if self.intraday and self.show_money and not clean else None
+        # Price scale for the visible candles
         if self.y_zoom:
             lo, hi = self.y_zoom
-        elif money is not None:
-            seen = [v for s in money[i0:i1 + 1] if s for v in s]
-            lo, hi = (min(seen), max(seen)) if seen else (0.0, 1.0)
-            pad = (hi - lo) * 0.06 or max(hi * 0.05, 1.0)
-            lo, hi = max(0.0, lo - pad), hi + pad
         else:
             lo = min(self.l[i0:i1 + 1]) if i1 >= i0 else 0
             hi = max(self.h[i0:i1 + 1]) if i1 >= i0 else 1
@@ -613,8 +593,7 @@ class CandleChart(DrawingsMixin, QWidget):
         p.drawRect(vol)
 
         # Price grid + both axes
-        span = price_at(price.top()) - price_at(price.bottom())
-        step = nice_step(span, 8) if money is not None else price_step(span, 10)
+        step = price_step(price_at(price.top()) - price_at(price.bottom()), 10)
         v = math.ceil(price_at(price.bottom()) / step) * step
         fm = QFontMetrics(p.font())
         while v <= price_at(price.top()):
@@ -624,11 +603,12 @@ class CandleChart(DrawingsMixin, QWidget):
                     p.setPen(QPen(GRID, 1))
                     p.drawLine(QPointF(price.left() + 1, y), QPointF(price.right() - 1, y))
                 p.setPen(AXIS_TEXT)
-                text = fmt_money(v) if money is not None else fmt_axis(v)
+                text = fmt_axis(v)
                 p.drawText(QRectF(price.right() + 6, y - 8, RIGHT_W - 8, 16),
                            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, text)
             v += step
 
+        clean = self.clean_lines is not None    # (the screenshot: none of the lines and labels)
         # Volume axis (the screenshot's: plain numbers, their unit written along the axis - "<millions>" or
         # "<thousands>" - as thinkorswim's)
         vstep = nice_step(vmax, 3)
@@ -652,17 +632,13 @@ class CandleChart(DrawingsMixin, QWidget):
             p.restore()
         if not self.intraday and not clean:     # the zones are for days
             self._draw_zones(p, price, py)
-        if money is None:
-            self._draw_bounce(p, price, py)     # the bounce range (from the days) on the 1-minute view too
+        self._draw_bounce(p, price, py)         # the bounce range (from the days) on the 1-minute view too
 
         legend = None
-        if self.intraday and self.show_ask_lines and not clean and money is None:
+        if self.intraday and self.show_ask_lines and not clean:
             legend = self._draw_ask_lines(p, price, py, i0, i1)
-        # with the L2 Ask lines (or the L2 Total Money) shown, the price candles (and their Hi / Lo) step aside: the
-        # volume bars stay
-        candles = legend is None and money is None
-        if money is not None:
-            self._draw_money(p, price, py, money, i0, i1)
+        # with the L2 Ask lines shown, the price candles (and their Hi / Lo) step aside: the volume bars stay
+        candles = legend is None
 
         # Candles and volume bars
         bw = self._bar_w(price)
@@ -679,8 +655,7 @@ class CandleChart(DrawingsMixin, QWidget):
                 flat = self.h[i] == self.l[i]
                 ytop, height = min(y1, y2), max(abs(y2 - y1), 2.0 if flat else 1.0)
                 p.fillRect(QRectF(x - body_w / 2, ytop - (1 if flat else 0), body_w, height), color)
-        if money is None:
-            self._draw_recorded(p, price, py, i0, i1, body_w if candles else None)
+        self._draw_recorded(p, price, py, i0, i1, body_w if candles else None)
         if clean:
             if self.show_expirations:
                 self._draw_expirations(p, price)
@@ -730,75 +705,69 @@ class CandleChart(DrawingsMixin, QWidget):
         if candles:
             self._draw_hi_lo(p, price, py, i0, i1)
 
-        last = len(self.dates) - 1
+        self._draw_drawings(p, price)          # the trendlines, price levels, notes...
+        if self.intraday and self.show_ask_lines and legend:
+            self._draw_ask_legend(p, price, *legend)      # (over the Hi / Lo markers)
         self._tag_tips = []
-        if money is not None:       # (no price there: none of the price's lines and tags, only the money's)
-            self._tag_points = []
-            self._order_tags, self._alert_tags = [], []
-            self._money_tags(p, price, py, money, hover if hover is not None else min(i1, last))
-        else:
-            self._draw_drawings(p, price)          # the trendlines, price levels, notes...
-            if self.intraday and self.show_ask_lines and legend:
-                self._draw_ask_legend(p, price, *legend)      # (over the Hi / Lo markers)
-            self._tag_tips = []
-            self._draw_bought(p, price, py)
-            self._draw_sold(p, price, py)
-            self._draw_orders(p, price, py, orders)
-            self._draw_alerts(p, price, py, vol, vy)
+        self._draw_bought(p, price, py)
+        self._draw_sold(p, price, py)
+        self._draw_orders(p, price, py, orders)
+        self._draw_alerts(p, price, py, vol, vy)
 
-            # The last price tag on the right axis: live from Schwab when the Level II panel streams
-            # this ticker, else the last candle's close. Colored like a candle: close vs open.
-            # The live bid and ask get arrow tags inside the chart, just left of the y-axis (ask above,
-            # bid below; pushed apart when they would overlap).
-            self._tag_points = []
-            if self.show_bid_ask_tags:
-                # The Level II's other prices first, so the Bid and Ask tags are drawn over them: one tag
-                # a price, its market makers' shares together
-                book = self.book if self.book[0] == self.ticker else ("", [], [])
-                levels = {"bid": self._levels(book[1]), "ask": self._levels(book[2])}
-                # colored as in the Level II box: its price level's blue, gold text
-                for k in ("ask", "bid") if self.show_book_tags else ():
-                    for value, (total, level) in sorted(levels[k].items(), reverse=k == "bid"):
-                        y = py(value)
-                        if value == self.live.get(k) or not price.top() <= y <= price.bottom():
-                            continue
-                        shades = HELD_LEVELS if self.held else LEVEL_COLORS
-                        bg = QColor(shades[min(level, len(shades) - 1)])
-                        tip = self._axis_tag(p, price.right() - 2, y, f"{fmt_axis(value)}{TAG_SEP}{fmt_shares(total)}",
-                                             bg, QColor(HELD if self.held else GOLD), arrow="inside")
-                        self._tag_points.append((tip.x(), tip.y(), value, 1))
-                tags = []
-                for k, label, bg in (("ask", "Ask", ASK_TAG), ("bid", "Bid", BID_TAG)) if self.show_quote_tags else ():
-                    value = self.live.get(k)
-                    if not value:
+        # The last price tag on the right axis: live from Schwab when the Level II panel streams
+        # this ticker, else the last candle's close. Colored like a candle: close vs open.
+        # The live bid and ask get arrow tags inside the chart, just left of the y-axis (ask above,
+        # bid below; pushed apart when they would overlap).
+        last = len(self.dates) - 1
+        self._tag_points = []
+        if self.show_bid_ask_tags:
+            # The Level II's other prices first, so the Bid and Ask tags are drawn over them: one tag
+            # a price, its market makers' shares together
+            book = self.book if self.book[0] == self.ticker else ("", [], [])
+            levels = {"bid": self._levels(book[1]), "ask": self._levels(book[2])}
+            # colored as in the Level II box: its price level's blue, gold text
+            for k in ("ask", "bid") if self.show_book_tags else ():
+                for value, (total, level) in sorted(levels[k].items(), reverse=k == "bid"):
+                    y = py(value)
+                    if value == self.live.get(k) or not price.top() <= y <= price.bottom():
                         continue
-                    # the shares at the price: the Level II's market makers there, else the quote's size
-                    total, _ = levels[k].get(value, (self.live.get(f"{k}_size") or 0, 1))
-                    text = f"{label}: {fmt_axis(value)}" + (f"{TAG_SEP}{fmt_shares(total)}" if total else "")
-                    tags.append((py(value), text, bg, value))
-                tags = [t for t in tags if price.top() <= t[0] <= price.bottom()]
-                if len(tags) == 2 and tags[1][0] - tags[0][0] < TAG_H + 1:
-                    mid = (tags[0][0] + tags[1][0]) / 2
-                    mid = min(max(mid, price.top() + TAG_H + 1), price.bottom() - TAG_H - 1)
-                    tags = [(mid - (TAG_H + 1) / 2, *tags[0][1:]), (mid + (TAG_H + 1) / 2, *tags[1][1:])]
-                for y, text, bg, value in tags:      # (bold: they stand out from the book's other prices)
-                    tip = self._axis_tag(p, price.right() - 2, y, text, bg, QColor(HELD if self.held else GOLD), bold=True,
-                                         arrow="inside")
-                    self._tag_points.append((tip.x(), tip.y(), value, 0))
-            if self.show_last_tags:
-                now = self.live.get("price", self.c[last])
-                color = self._color(last)
-                if "price" in self.live and self.live.get("open"):
-                    color = UP if now > self.live["open"] else DOWN if now < self.live["open"] else NEUTRAL
-                ly = py(now)
-                if price.top() <= ly <= price.bottom():
-                    self._axis_tag(p, price.right() + 1, ly, f"P: {fmt_axis(now)}", color, QColor("#000000"),
-                                   bold=True, arrow="axis", tip="Current Stock Price")    # P: the price (not an order's, or a drawing's)
+                    shades = HELD_LEVELS if self.held else LEVEL_COLORS
+                    bg = QColor(shades[min(level, len(shades) - 1)])
+                    tip = self._axis_tag(p, price.right() - 2, y, f"{fmt_axis(value)}{TAG_SEP}{fmt_shares(total)}",
+                                         bg, QColor(HELD if self.held else GOLD), arrow="inside")
+                    self._tag_points.append((tip.x(), tip.y(), value, 1))
+            tags = []
+            for k, label, bg in (("ask", "Ask", ASK_TAG), ("bid", "Bid", BID_TAG)) if self.show_quote_tags else ():
+                value = self.live.get(k)
+                if not value:
+                    continue
+                # the shares at the price: the Level II's market makers there, else the quote's size
+                total, _ = levels[k].get(value, (self.live.get(f"{k}_size") or 0, 1))
+                text = f"{label}: {fmt_axis(value)}" + (f"{TAG_SEP}{fmt_shares(total)}" if total else "")
+                tags.append((py(value), text, bg, value))
+            tags = [t for t in tags if price.top() <= t[0] <= price.bottom()]
+            if len(tags) == 2 and tags[1][0] - tags[0][0] < TAG_H + 1:
+                mid = (tags[0][0] + tags[1][0]) / 2
+                mid = min(max(mid, price.top() + TAG_H + 1), price.bottom() - TAG_H - 1)
+                tags = [(mid - (TAG_H + 1) / 2, *tags[0][1:]), (mid + (TAG_H + 1) / 2, *tags[1][1:])]
+            for y, text, bg, value in tags:      # (bold: they stand out from the book's other prices)
+                tip = self._axis_tag(p, price.right() - 2, y, text, bg, QColor(HELD if self.held else GOLD), bold=True,
+                                     arrow="inside")
+                self._tag_points.append((tip.x(), tip.y(), value, 0))
+        if self.show_last_tags:
+            now = self.live.get("price", self.c[last])
+            color = self._color(last)
+            if "price" in self.live and self.live.get("open"):
+                color = UP if now > self.live["open"] else DOWN if now < self.live["open"] else NEUTRAL
+            ly = py(now)
+            if price.top() <= ly <= price.bottom():
+                self._axis_tag(p, price.right() + 1, ly, f"P: {fmt_axis(now)}", color, QColor("#000000"),
+                               bold=True, arrow="axis", tip="Current Stock Price")    # P: the price (not an order's, or a drawing's)
 
-            if not self.intraday:
-                self._draw_zone_labels(p, price, py)
-            if self.show_bounce_labels:
-                self._draw_bounce_labels(p, price, py)
+        if not self.intraday:
+            self._draw_zone_labels(p, price, py)
+        if self.show_bounce_labels:
+            self._draw_bounce_labels(p, price, py)
 
         # X axis labels
         self._draw_x_axis(p, price, vol)
@@ -813,8 +782,7 @@ class CandleChart(DrawingsMixin, QWidget):
                 pane = price if in_price else vol
                 # Ctrl (Cmd on a Mac) held: no snapping, as when placing or moving a drawing
                 free = bool(QApplication.keyboardModifiers() & Qt.KeyboardModifier.ControlModifier)
-                snapped, slot = (self._snap(idx, mx, my, py, price) if in_price and not free and money is None
-                                 else (None, None))
+                snapped, slot = self._snap(idx, mx, my, py, price) if in_price and not free else (None, None)
                 # A Bid/Ask tag's point isn't on a candle: the crosshair goes to the point itself
                 at = slot if slot is not None else idx
                 idx = last if slot is not None else round(at)      # the tag's time is now: the last candle
@@ -826,10 +794,7 @@ class CandleChart(DrawingsMixin, QWidget):
                 if snapped is not None:
                     my = py(snapped)
                 p.drawLine(QPointF(pane.left() + 1, my), QPointF(pane.right() - 1, my))
-                if in_price and money is not None:      # (dollars there: no price, no drawing)
-                    tag = fmt_money(price_at(my))
-                    self.cursor_point = None
-                elif in_price:
+                if in_price:
                     value = snapped if snapped is not None else price_at(my)
                     tag = fmt_axis(value)
                     y_value_text = tag
@@ -1647,72 +1612,6 @@ class CandleChart(DrawingsMixin, QWidget):
             p.setPen(EXPIRATION)
             p.drawText(QPointF(0, 0), fmt_date(d))
             p.restore()
-
-    def set_money(self, ticker, times, slots):
-        """1D view: the L2 Total Money per candle (otc_ask_lines.money_slots); None: none."""
-        self.money = (ticker, list(times), slots) if slots and any(slots) else None
-        self.update()
-
-    def _money_now(self):
-        """The L2 Total Money's slots when they're of the candles shown, else None."""
-        m = self.money
-        if not m or m[0] != self.ticker or m[1] != self.times:
-            return None
-        return m[2]
-
-    def _draw_money(self, p, price, py, slots, i0, i1):
-        """The L2 Total Money: the Bid's (green) and the Ask's (red) dollars, a point a candle joined by lines (a gap
-        where the record has none)."""
-        p.save()
-        p.setClipRect(price.adjusted(1, 1, -1, -1))
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        for side, color in ((1, MONEY_ASK), (0, MONEY_BID)):
-            path, prev = QPainterPath(), None
-            for i in range(i0, min(i1, len(slots) - 1) + 1):
-                if slots[i] is None:
-                    prev = None
-                    continue
-                x, y = self._x(i, price), py(slots[i][side])
-                if prev == i - 1:
-                    path.lineTo(x, y)
-                else:
-                    path.moveTo(x, y)
-                    path.lineTo(x + 0.01, y)
-                prev = i
-            pen = QPen(color, 1.6)
-            pen.setCosmetic(True)
-            p.setPen(pen)
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawPath(path)
-        p.restore()
-
-    def _money_tags(self, p, price, py, slots, i):
-        """The L2 Total Money's values: the last candle's (or the hovered one's) Bid and Ask dollars in a legend at the
-        top left, and the last values on the right axis."""
-        at = next((slots[k] for k in range(min(i, len(slots) - 1), -1, -1) if slots[k]), None)
-        last = next((s for s in reversed(slots) if s), None)
-        fm = QFontMetrics(p.font())
-        x, y = price.left() + 8, price.top() + 26
-        row_h = fm.height() + 2
-        rows = [("L2 Total Money", None, None)] + ([("Bid", at[0], MONEY_BID), ("Ask", at[1], MONEY_ASK)] if at else
-                                                   [("(no Level II recorded)", None, None)])
-        width = max(fm.horizontalAdvance(f"{n}  ${v:,.0f}" if v is not None else n) for n, v, _ in rows) + 22
-        p.fillRect(QRectF(x - 4, y - 3, width + 4, len(rows) * row_h + 6), QColor(0, 0, 0, 170))
-        for k, (name, value, color) in enumerate(rows):
-            cy = y + k * row_h
-            if color is not None:
-                p.fillRect(QRectF(x, cy + row_h / 2 - 2, 12, 3), color)
-            p.setPen(color if color is not None else INFO_TEXT)
-            p.drawText(QRectF(x + (16 if color is not None else 0), cy, width, row_h),
-                       Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                       f"{name}  ${value:,.0f}" if value is not None else name)     # (the legend: exact)
-        if last:
-            for value, color, what in ((last[1], MONEY_ASK, "Ask"), (last[0], MONEY_BID, "Bid")):
-                ty = py(value)
-                if price.top() <= ty <= price.bottom():
-                    self._axis_tag(p, price.right() + 1, ty, fmt_money(value), color.darker(200), QColor("#ffffff"),
-                                   bold=True, arrow="axis", outline=color,
-                                   tip=f"L2 Total Money: the {what}'s price x size, added (the last minute)")
 
     def set_ask_lines(self, ticker, times, slots, colors):
         """1D view: each market maker's ask per candle (otc_ask_lines.ask_slots), drawn in its color; None: none."""

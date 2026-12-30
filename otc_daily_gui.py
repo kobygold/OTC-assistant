@@ -72,7 +72,7 @@ from otc_update import Updater
 from otc_server_link import ServerLink, SharedData, set_link
 
 APP_NAME = "OTC Assistant"
-APP_VERSION = "2.7.387"
+APP_VERSION = "2.7.388"
 
 APP_DIR = Path(__file__).resolve().parent
 ORDER_LOG = APP_DIR / "order_log.txt"   # the Monitor tab's Order Log, kept between runs (this computer's)
@@ -764,7 +764,7 @@ def fix_fav_column(tbl: QTableWidget, col: int):
 
 TICKER_HISTORY = 20     # tickers kept in the ticker boxes' Down-arrow history
 MINUTES_REFRESH = 30    # seconds between readings of the 1D view's 1-minute candles
-TAB_L2, TAB_NEWS, TAB_ALERTS = range(3)     # the tabs under the chart (left of it)
+TAB_L2, TAB_NEWS, TAB_ALERTS, TAB_MONEY = range(4)     # the tabs under the chart (left of it)
 
 
 class AfterTabs(QObject):
@@ -1399,24 +1399,15 @@ class MainWindow(QMainWindow):
         row.addWidget(self.level2_show)
         row.addSpacing(16)
 
-        # the 1D view's graph: the 1-minute candles, the L2 Ask lines or the L2 Total Money
-        self.graph_1d = QComboBox()
-        for key, text in GRAPHS_1D:
-            self.graph_1d.addItem(text, key)
-        # (before: the "L2 Ask lines" checkbox - ask_lines_show)
-        chosen = self.settings.get("graph_1d") or ("asks" if self.settings.get("ask_lines_show") else "candles")
-        self.graph_1d.setCurrentIndex(max(0, self.graph_1d.findData(chosen)))
-        self.graph_1d.setToolTip(
-            "The 1D view's graph (the volume bars stay under it):\n"
-            "1-min candles: the price.\n"
-            "L2 Ask Lines: each market maker's ask on the Level II, minute by minute, a line of its own color (a legend on\n"
-            "the chart, the lowest ask first; click one there to highlight it, with a dot where it's the lowest ask; again: none).\n"
-            "L2 Total Money: the dollars offered on the Level II, minute by minute - the Bid's (green) and the Ask's (red)\n"
-            "price x size of every offer, added (an ask far above the others, like OTCN's at 1.00, left out).\n"
-            "The L2 graphs come from the record: the tickers streamed (the favorites, the ATM trades, the chart's), the days\n"
-            "kept (14); no record of the ticker: the candles.")
-        self.graph_1d.currentIndexChanged.connect(self.on_graph_1d_changed)
-        row.addWidget(self.graph_1d)
+        self.ask_lines_show = QCheckBox("L2 Ask lines")
+        self.ask_lines_show.setChecked(bool(self.settings.get("ask_lines_show", False)))
+        self.ask_lines_show.setToolTip(
+            "1D view: each market maker's ask on the Level II, minute by minute, a line of its own color (a legend "
+            "on the chart, the lowest ask first; click one there to highlight it, with a dot where it's the lowest ask; again: "
+            "none), instead of the price candles (the volume bars stay; no record of the ticker: the candles). From the record: the tickers streamed (the favorites, the ATM "
+            "trades, the chart's), the days kept (14).")
+        self.ask_lines_show.toggled.connect(self.on_ask_lines_toggled)
+        row.addWidget(self.ask_lines_show)
         row.addSpacing(16)
 
         self.hold_close = QCheckBox("Hold last L1/L2 at end of day")
@@ -1521,8 +1512,7 @@ class MainWindow(QMainWindow):
         self.chart.drawing_store = self.load_drawing_store()
         self.chart.drawings_changed = self.save_drawing_store
         self.chart.show_expirations = self.expirations_show.isChecked()
-        self.chart.show_ask_lines = self.graph_1d.currentData() == "asks"
-        self.chart.show_money = self.graph_1d.currentData() == "money"
+        self.chart.show_ask_lines = self.ask_lines_show.isChecked()
         from otc_ask_lines import AskLinesLoader
         from otc_level2 import MARKET_LOG
         self.ask_loader = AskLinesLoader(MARKET_LOG, self)
@@ -1549,9 +1539,19 @@ class MainWindow(QMainWindow):
         self.bottom_tabs.addTab("Level II")
         self.bottom_tabs.addTab("News")
         self.bottom_tabs.addTab("Alerts")
+        self.bottom_tabs.addTab("L2 Money")
         self.bottom_tabs.setTabToolTip(TAB_L2, "Level II of the chart's ticker")
         self.bottom_tabs.setTabToolTip(TAB_NEWS, "The chart's ticker's news (the News Telegram Bot's channel, months of it)")
         self.bottom_tabs.setTabToolTip(TAB_ALERTS, "The chart's ticker's alerts (the chosen account's), by type")
+        self.bottom_tabs.setTabToolTip(TAB_MONEY, "L2 Total Money: the dollars offered on the chart's ticker's Level II - the Bid's "
+                                       "(green) and the Ask's (red) price x size of every offer, added (an ask far above the "
+                                       "others, like OTCN's at 1.00, left out) - through every day the record keeps (14), each "
+                                       "change of the book. The wheel zooms, a drag pans, a double click shows all.")
+        from otc_money_chart import MoneyChart, MoneyLoader
+        from otc_level2 import MARKET_LOG
+        self.money_chart = MoneyChart()
+        self.money_loader = MoneyLoader(MARKET_LOG, self)
+        self.money_loader.done.connect(self.on_money)
         self.histogram = self.level2.histogram      # (the volume at each price: on Level II's right)
         self.histogram.set_collapsed(self.settings.get("histogram_collapsed", False))
         self.histogram.collapsed_changed.connect(self.on_histogram_folded)
@@ -1571,12 +1571,13 @@ class MainWindow(QMainWindow):
         self.bottom_stack.addWidget(self.level2)
         self.bottom_stack.addWidget(self.news_panel)
         self.bottom_stack.addWidget(self.ticker_alerts)
+        self.bottom_stack.addWidget(self.money_chart)
         self.level2_off = QLabel("Level II is off (the \"Level II\" checkbox over the chart): no Schwab stream.")
         self.level2_off.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.level2_off.setStyleSheet("color: #8a8a8a;")
         self.bottom_stack.addWidget(self.level2_off)
         blay.addWidget(self.bottom_stack, 1)
-        self.bottom_tabs.setCurrentIndex({"news": TAB_NEWS, "alerts": TAB_ALERTS}.get(
+        self.bottom_tabs.setCurrentIndex({"news": TAB_NEWS, "alerts": TAB_ALERTS, "money": TAB_MONEY}.get(
             self.settings.get("bottom_tab"), TAB_L2))
         self.bottom_tabs.currentChanged.connect(self.on_bottom_tab)
         self.show_bottom()
@@ -1589,6 +1590,7 @@ class MainWindow(QMainWindow):
         self.minute_timer.setInterval(MINUTES_REFRESH * 1000)
         self.minute_timer.timeout.connect(self.refresh_intraday)
         self.minute_timer.timeout.connect(self.refresh_histogram)
+        self.minute_timer.timeout.connect(self.refresh_money)
         self.minute_timer.start()
         self.chart_split = QSplitter(Qt.Orientation.Vertical)
         self.chart_split.setChildrenCollapsible(False)
@@ -2494,6 +2496,23 @@ class MainWindow(QMainWindow):
         if ticker:
             self.hist_loader.request(ticker)
 
+    def refresh_money(self):
+        """The L2 Money tab shown: the chart's ticker's L2 Total Money read from the record (a thread; every
+        MINUTES_REFRESH seconds while shown: today's grows)."""
+        if not hasattr(self, "money_chart") or self.bottom_tabs.currentIndex() != TAB_MONEY:
+            return
+        ticker = self.chart.ticker or ""
+        if not ticker:
+            self.money_chart.clear("Open a chart: its ticker's Level II record shows here.")
+        elif ticker != self.money_chart.ticker:
+            self.money_chart.clear(f"Reading {ticker}'s Level II record...")
+        if ticker:
+            self.money_loader.request(ticker)
+
+    def on_money(self, ticker, days):
+        if ticker == (self.chart.ticker or "") and self.bottom_tabs.currentIndex() == TAB_MONEY:
+            self.money_chart.set_data(ticker, days)
+
     def on_hist_minutes(self, ticker, rows, error):
         if ticker != (self.chart.ticker or ""):
             return
@@ -2516,34 +2535,23 @@ class MainWindow(QMainWindow):
             self.chart.set_bounce(held[1])
         self.apply_live_quote()
 
-    def on_graph_1d_changed(self, _index):
-        key = self.graph_1d.currentData()
-        self.settings["graph_1d"] = key
-        self.settings.pop("ask_lines_show", None)
+    def on_ask_lines_toggled(self, checked):
+        self.settings["ask_lines_show"] = checked
         save_settings(self.settings)
-        c = self.chart
-        if c.show_money != (key == "money"):
-            c.y_zoom = None             # (a price zoom isn't a dollar one, nor the other way)
-        c.show_ask_lines, c.show_money = key == "asks", key == "money"
+        self.chart.show_ask_lines = checked
         self.apply_ask_lines()
-        c.update()
+        self.chart.update()
 
     def apply_ask_lines(self):
-        """1D view with an L2 graph chosen: the asks (or the money) of its candles read from the record (a thread)."""
+        """1D view with L2 Ask lines on: the asks of its candles read from the record (a thread)."""
         c = self.chart
-        kind = {"asks": "asks", "money": "money"}.get(self.graph_1d.currentData())
-        if not (kind and c.intraday and c.ticker and c.times):
+        if not (self.ask_lines_show.isChecked() and c.intraday and c.ticker and c.times):
             return
         days = sorted({str(d) for d in c.dates})
-        self.ask_loader.request(c.ticker, c.times, days, kind)
+        self.ask_loader.request(c.ticker, c.times, days)
 
-    def on_ask_lines(self, kind, ticker, times, slots):
+    def on_ask_lines(self, ticker, times, slots):
         if ticker != self.chart.ticker:
-            return
-        if kind == "money":
-            self.chart.set_money(ticker, times, slots)
-            if not any(slots):
-                self.notify(f"L2 Total Money: no Level II recorded for {ticker} in these days", 6000)
             return
         from otc_ask_lines import colors_for
         colors = self.ask_colors[ticker] = colors_for(slots, self.ask_colors.get(ticker))
@@ -2861,7 +2869,7 @@ class MainWindow(QMainWindow):
 
     # ---- under the chart: Level II or the News panel ----
     def on_bottom_tab(self, index):
-        self.settings["bottom_tab"] = {TAB_NEWS: "news", TAB_ALERTS: "alerts"}.get(index, "level2")
+        self.settings["bottom_tab"] = {TAB_NEWS: "news", TAB_ALERTS: "alerts", TAB_MONEY: "money"}.get(index, "level2")
         save_settings(self.settings)
         self.show_bottom()
 
@@ -2870,12 +2878,15 @@ class MainWindow(QMainWindow):
         shown."""
         news = self.bottom_tabs.currentIndex() == TAB_NEWS
         alerts = self.bottom_tabs.currentIndex() == TAB_ALERTS
+        money = self.bottom_tabs.currentIndex() == TAB_MONEY
         on = self.level2_show.isChecked()
         self.bottom_stack.setCurrentWidget(self.news_panel if news else self.ticker_alerts if alerts
-                                           else self.level2 if on else self.level2_off)
-        self.bottom.setVisible(news or alerts or on)
+                                           else self.money_chart if money else self.level2 if on else self.level2_off)
+        self.bottom.setVisible(news or alerts or money or on)
         self.show_ticker_alerts()
-        if not (news or alerts) and on:
+        if money:
+            self.refresh_money()
+        if not (news or alerts or money) and on:
             self.refresh_histogram(new=True)
         if news:
             self.news_panel.set_ticker(self.chart.ticker or "")
@@ -3112,6 +3123,7 @@ class MainWindow(QMainWindow):
         self.show_news_button()             # the ticker's news (the News button's color and tooltip)
         self.show_ticker_alerts()           # and its alerts (the Alerts tab under the chart)
         self.refresh_histogram(new=True)    # and its volume at each price (the Histogram tab)
+        self.refresh_money()                # and its L2 Total Money (the L2 Money tab)
         self.update_checklist()
         if self.level2_show.isChecked():
             self.level2.follow(ticker, self.chart_name)
@@ -6554,8 +6566,7 @@ class MainWindow(QMainWindow):
             QProcess.startDetached(sys.executable, [str(APP_DIR / "otc_daily_gui.py")], str(APP_DIR))
 
 
-STARTUP_CHECK_S = 20
-GRAPHS_1D = (("candles", "1-min candles"), ("asks", "L2 Ask Lines"), ("money", "L2 Total Money"))   # (the 1D graph's list)                    # the launch's look at GitHub: longer (no connection?), the app starts
+STARTUP_CHECK_S = 20                    # the launch's look at GitHub: longer (no connection?), the app starts
 
 
 def wait_busy(text, fn, limit=None):
