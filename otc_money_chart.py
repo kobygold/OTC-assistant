@@ -4,23 +4,27 @@ on its Level II, the Bid's (green) and the Ask's (red): every offer's price x si
 an ask far above the others left out) - through every day the record keeps (otc_recorder.KEEP_DAYS), each change
 of the book (not tied to the candles: a minute with no trade still has its book).
 
-The days side by side (each from its record's first book to its last one, the nights and weekends left out), a dashed
-line between them. The wheel zooms around the mouse, a drag pans, a double click shows all again; the legend (top
-left) has the time under the mouse and the Bid's / Ask's dollars then.
+The days side by side, each its regular session only (9:30-16:00 US Eastern, otc_recorder.session: the book before
+the open is its value at the open; weekends, holidays, nights and the extended hours left out), a dashed line between
+them. As the main chart: the wheel zooms the time around the mouse and a drag pans it; dragging a ruler (the dollars
+on the right, the times under it) zooms that axis, with Ctrl it pans it; a double click on a ruler fits that axis
+again, in the chart both. The legend (top left) has the time under the mouse and the Bid's / Ask's dollars then.
 """
 
 import math
 import threading
+import time
 from bisect import bisect_right
 from datetime import date
 from pathlib import Path
 
 from PyQt6.QtCore import QObject, QPointF, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
-from PyQt6.QtWidgets import QWidget
+from PyQt6.QtWidgets import QApplication, QWidget
 
 from otc_ask_lines import money_events
 from otc_intraday import israel_time
+from otc_recorder import session
 
 BG = QColor("#000000")
 BORDER = QColor("#3a3a3a")
@@ -32,6 +36,9 @@ BID, ASK = QColor("#1fc41f"), QColor("#ff4b4b")     # (the buy / sell colors)
 RIGHT_W, BOTTOM_H, TOP_H = 72, 20, 4
 DAY_GAP = 0.004         # the room between two days: this part of all the days' time
 DAY_NAMES = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+RULER_ZOOM_PX = 150     # dragging a ruler this far zooms its axis e (2.7) times (the main chart's)
+WHEEL_ZOOM = 0.85       # a wheel step in: the time shown x this (out: / this)
+MIN_SPAN_MS = 60_000    # zoomed in at most to a minute
 
 
 def fmt_money(v: float) -> str:
@@ -101,8 +108,11 @@ class MoneyChart(QWidget):
         self.points = []        # [(u, bid, ask)] oldest first: each change of the book
         self.total_u = 1.0
         self.view = None        # (u0, u1) zoomed, None: all
+        self.y_zoom = None      # (low, high) of the dollars zoomed / panned by their ruler, None: fit the lines shown
+        self._yscale = (0.0, 1.0)   # the dollars' (low, high) as last drawn
         self.mouse = None
-        self.drag = None        # (x pressed, the view then)
+        self.drag = None        # (x pressed, the view then): the chart dragged (the time panned)
+        self.ruler = None       # (axis "money" / "time", the point pressed, its axis then, Ctrl held)
         self.message = "Open a chart: its ticker's Level II record shows here."
         self.setMouseTracking(True)
         self.setMinimumHeight(120)
@@ -113,19 +123,32 @@ class MoneyChart(QWidget):
         same = ticker == self.ticker
         self.ticker, self.days = ticker, days
         self.segments, self.points = [], []
-        total = sum(ev[-1][0] - ev[0][0] for _, ev in days) or 1
+        now = time.time() * 1000
+        kept = []           # [(day, open, end, [(ms, bid, ask)])]: the sessions, each from its open
+        for day, ev in days:
+            times = session(date.fromisoformat(day))
+            if times is None or times[0] >= now:
+                continue            # (a weekend, a holiday; today before the open)
+            t0, t1 = times[0], min(times[1], now)
+            before = [e for e in ev if e[0] < t0]
+            inside = [e for e in ev if t0 <= e[0] < t1]
+            pts = ([(t0, *before[-1][1:])] if before else []) + inside
+            if pts:
+                kept.append((day, pts[0][0], t1, pts))
+        total = sum(t1 - t0 for _, t0, t1, _ in kept) or 1
         gap = total * DAY_GAP
         u = 0.0
-        for day, ev in days:
-            t0, t1 = ev[0][0], max(ev[-1][0], ev[0][0] + 1)
+        for day, t0, t1, pts in kept:
             self.segments.append((day, t0, t1, u))
-            self.points += [(u + (t - t0), b, a) for t, b, a in ev]
+            self.points += [(u + (t - t0), b, a) for t, b, a in pts]
             u += (t1 - t0) + gap
         self.total_u = max(u - gap, 1.0)
         self.us = [pt[0] for pt in self.points]
         if not same:
+            self.view = self.y_zoom = None
+        elif self.view is not None and self.view[1] > self.total_u:
             self.view = None
-        self.message = "" if self.points else f"No Level II recorded for {ticker} in the days kept."
+        self.message = "" if self.points else f"No Level II recorded for {ticker} in the trading hours of the days kept."
         self.update()
 
     def clear(self, message=""):
@@ -136,6 +159,21 @@ class MoneyChart(QWidget):
     # ---- geometry ----
     def _plot(self):
         return QRectF(1, TOP_H, self.width() - RIGHT_W - 2, self.height() - TOP_H - BOTTOM_H - 1)
+
+    def _ruler_at(self, pos):
+        """"money" (the dollars on the right), "time" (under the chart) or None."""
+        plot = self._plot()
+        if pos.x() > plot.right() and plot.top() <= pos.y() <= plot.bottom():
+            return "money"
+        if pos.y() > plot.bottom() and plot.left() <= pos.x() <= plot.right():
+            return "time"
+        return None
+
+    def _set_view(self, a, span):
+        """The time shown: span from a, kept within the days (all of them: not zoomed)."""
+        span = min(max(span, MIN_SPAN_MS), self.total_u)
+        a = min(max(a, 0.0), self.total_u - span)
+        self.view = None if span >= self.total_u else (a, a + span)
 
     def _range(self):
         return self.view or (0.0, self.total_u)
@@ -181,10 +219,14 @@ class MoneyChart(QWidget):
         i0 = max(0, bisect_right(self.us, u0) - 1)
         i1 = min(len(self.points), bisect_right(self.us, u1) + 1)
         shown = self.points[i0:i1]
-        vals = [v for _, b, a in shown for v in (b, a)]
-        lo, hi = min(vals), max(vals)
-        pad = (hi - lo) * 0.06 or max(hi * 0.05, 1.0)
-        lo, hi = max(0.0, lo - pad), hi + pad
+        if self.y_zoom:
+            lo, hi = self.y_zoom
+        else:
+            vals = [v for _, b, a in shown for v in (b, a)]
+            lo, hi = min(vals), max(vals)
+            pad = (hi - lo) * 0.06 or max(hi * 0.05, 1.0)
+            lo, hi = max(0.0, lo - pad), hi + pad
+        self._yscale = (lo, hi)
 
         def py(v):
             return plot.bottom() - 2 - (v - lo) / (hi - lo) * (plot.height() - 4)
@@ -271,7 +313,8 @@ class MoneyChart(QWidget):
         # the last values on the right axis
         last = self.points[-1]
         for value, color in ((last[2], ASK), (last[1], BID)):
-            self._tag(p, plot.right() + 1, py(value), fmt_money(value), color.darker(200), color, fm)
+            if plot.top() <= py(value) <= plot.bottom():       # (zoomed: one off the scale isn't tagged)
+                self._tag(p, plot.right() + 1, py(value), fmt_money(value), color.darker(200), color, fm)
         # the crosshair, and the legend: the time under the mouse (else the last book) and its dollars
         at_u = None
         if self.mouse is not None and plot.contains(self.mouse) and self.drag is None:
@@ -323,7 +366,7 @@ class MoneyChart(QWidget):
         if vals is None:
             when, vals = self.segments[-1][2], self.points[-1][1:]
         t = israel_time(when)
-        rows = [(f"{self.ticker}  L2 Total Money", None),
+        rows = [("L2 Total Money", None),
                 (f"{DAY_NAMES[t.weekday()]} {t:%Y/%m/%d %H:%M:%S}", None),
                 (f"Bid  ${vals[0]:,.0f}", BID), (f"Ask  ${vals[1]:,.0f}", ASK)]
         row_h = fm.height() + 2
@@ -338,39 +381,77 @@ class MoneyChart(QWidget):
             p.drawText(QRectF(x + (16 if color is not None else 0), cy, w, row_h),
                        Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, text)
 
-    # ---- the mouse ----
+    # ---- the mouse (as the main chart's) ----
     def wheelEvent(self, e):
+        """The time zoomed around the mouse."""
         if not self.points:
             return
         plot = self._plot()
+        x = min(max(e.position().x(), plot.left()), plot.right())
         u0, u1 = self._range()
-        at = self._u(e.position().x(), plot)
-        k = 0.8 if e.angleDelta().y() > 0 else 1.25
-        span = min(max((u1 - u0) * k, 60_000), self.total_u)        # (in: down to a minute)
-        a = at - (at - u0) / (u1 - u0) * span
-        a = min(max(a, 0.0), self.total_u - span)
-        self.view = None if span >= self.total_u else (a, a + span)
+        at = self._u(x, plot)
+        span = (u1 - u0) * (WHEEL_ZOOM if e.angleDelta().y() > 0 else 1 / WHEEL_ZOOM)
+        self._set_view(at - (x - plot.left()) / (plot.width() or 1) * span, span)
         self.update()
 
     def mousePressEvent(self, e):
-        if e.button() == Qt.MouseButton.LeftButton:
-            self.drag = (e.position().x(), self._range())
+        if e.button() != Qt.MouseButton.LeftButton or not self.points:
+            return
+        pos = e.position()
+        axis = self._ruler_at(pos)
+        ctrl = bool(QApplication.keyboardModifiers() & Qt.KeyboardModifier.ControlModifier)
+        if axis:
+            self.ruler = (axis, pos, self._yscale if axis == "money" else self._range(), ctrl)
+        elif self._plot().contains(pos):
+            self.drag = (pos.x(), self._range())
 
     def mouseMoveEvent(self, e):
-        self.mouse = e.position()
-        if self.drag is not None and self.view is not None:
+        pos = self.mouse = e.position()
+        plot = self._plot()
+        if self.ruler is not None:
+            axis, start, state, pan = self.ruler
+            if axis == "money":
+                lo0, hi0 = state
+                h = plot.height() - 4 or 1
+                if pan:     # (down: higher dollars come into view)
+                    shift = (pos.y() - start.y()) / h * (hi0 - lo0)
+                    self.y_zoom = (lo0 + shift, hi0 + shift)
+                else:       # up: zoomed in around the dollars pressed
+                    grabbed = lo0 + (plot.bottom() - 2 - start.y()) / h * (hi0 - lo0)
+                    span = (hi0 - lo0) / math.exp((start.y() - pos.y()) / RULER_ZOOM_PX)
+                    low = grabbed - (grabbed - lo0) / (hi0 - lo0) * span
+                    self.y_zoom = (low, low + span)
+            else:
+                u0, u1 = state
+                w = plot.width() or 1
+                if pan:     # (the times move with the mouse)
+                    shift = (start.x() - pos.x()) / w * (u1 - u0)
+                    self._set_view(u0 + shift, u1 - u0)
+                else:       # right: zoomed out around the time pressed
+                    grabbed = u0 + (start.x() - plot.left()) / w * (u1 - u0)
+                    span = (u1 - u0) * math.exp((pos.x() - start.x()) / RULER_ZOOM_PX)
+                    span = min(max(span, MIN_SPAN_MS), self.total_u)
+                    self._set_view(grabbed - (start.x() - plot.left()) / w * span, span)
+        elif self.drag is not None:
             x0, (u0, u1) = self.drag
-            shift = (x0 - e.position().x()) / (self._plot().width() or 1) * (u1 - u0)
-            shift = min(max(shift, -u0), self.total_u - u1)
-            self.view = (u0 + shift, u1 + shift)
+            self._set_view(u0 + (x0 - pos.x()) / (plot.width() or 1) * (u1 - u0), u1 - u0)
+        else:
+            axis = self._ruler_at(pos)
+            self.setCursor({"money": Qt.CursorShape.SizeVerCursor, "time": Qt.CursorShape.SizeHorCursor}.get(
+                axis, Qt.CursorShape.CrossCursor))
         self.update()
 
     def mouseReleaseEvent(self, e):
-        self.drag = None
+        self.drag = self.ruler = None
         self.update()
 
     def mouseDoubleClickEvent(self, e):
-        self.view = None
+        """On a ruler: that axis fits again; in the chart: both."""
+        axis = self._ruler_at(e.position())
+        if axis != "time":
+            self.y_zoom = None
+        if axis != "money":
+            self.view = None
         self.update()
 
     def leaveEvent(self, e):
