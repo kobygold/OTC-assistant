@@ -72,7 +72,7 @@ from otc_update import Updater
 from otc_server_link import ServerLink, SharedData, set_link
 
 APP_NAME = "OTC Assistant"
-APP_VERSION = "2.7.386"
+APP_VERSION = "2.7.387"
 
 APP_DIR = Path(__file__).resolve().parent
 ORDER_LOG = APP_DIR / "order_log.txt"   # the Monitor tab's Order Log, kept between runs (this computer's)
@@ -1399,15 +1399,24 @@ class MainWindow(QMainWindow):
         row.addWidget(self.level2_show)
         row.addSpacing(16)
 
-        self.ask_lines_show = QCheckBox("L2 Ask lines")
-        self.ask_lines_show.setChecked(bool(self.settings.get("ask_lines_show", False)))
-        self.ask_lines_show.setToolTip(
-            "1D view: each market maker's ask on the Level II, minute by minute, a line of its own color (a legend "
-            "on the chart, the lowest ask first; click one there to highlight it, with a dot where it's the lowest ask; again: "
-            "none), instead of the price candles (the volume bars stay; no record of the ticker: the candles). From the record: the tickers streamed (the favorites, the ATM "
-            "trades, the chart's), the days kept (14).")
-        self.ask_lines_show.toggled.connect(self.on_ask_lines_toggled)
-        row.addWidget(self.ask_lines_show)
+        # the 1D view's graph: the 1-minute candles, the L2 Ask lines or the L2 Total Money
+        self.graph_1d = QComboBox()
+        for key, text in GRAPHS_1D:
+            self.graph_1d.addItem(text, key)
+        # (before: the "L2 Ask lines" checkbox - ask_lines_show)
+        chosen = self.settings.get("graph_1d") or ("asks" if self.settings.get("ask_lines_show") else "candles")
+        self.graph_1d.setCurrentIndex(max(0, self.graph_1d.findData(chosen)))
+        self.graph_1d.setToolTip(
+            "The 1D view's graph (the volume bars stay under it):\n"
+            "1-min candles: the price.\n"
+            "L2 Ask Lines: each market maker's ask on the Level II, minute by minute, a line of its own color (a legend on\n"
+            "the chart, the lowest ask first; click one there to highlight it, with a dot where it's the lowest ask; again: none).\n"
+            "L2 Total Money: the dollars offered on the Level II, minute by minute - the Bid's (green) and the Ask's (red)\n"
+            "price x size of every offer, added (an ask far above the others, like OTCN's at 1.00, left out).\n"
+            "The L2 graphs come from the record: the tickers streamed (the favorites, the ATM trades, the chart's), the days\n"
+            "kept (14); no record of the ticker: the candles.")
+        self.graph_1d.currentIndexChanged.connect(self.on_graph_1d_changed)
+        row.addWidget(self.graph_1d)
         row.addSpacing(16)
 
         self.hold_close = QCheckBox("Hold last L1/L2 at end of day")
@@ -1512,7 +1521,8 @@ class MainWindow(QMainWindow):
         self.chart.drawing_store = self.load_drawing_store()
         self.chart.drawings_changed = self.save_drawing_store
         self.chart.show_expirations = self.expirations_show.isChecked()
-        self.chart.show_ask_lines = self.ask_lines_show.isChecked()
+        self.chart.show_ask_lines = self.graph_1d.currentData() == "asks"
+        self.chart.show_money = self.graph_1d.currentData() == "money"
         from otc_ask_lines import AskLinesLoader
         from otc_level2 import MARKET_LOG
         self.ask_loader = AskLinesLoader(MARKET_LOG, self)
@@ -2506,23 +2516,34 @@ class MainWindow(QMainWindow):
             self.chart.set_bounce(held[1])
         self.apply_live_quote()
 
-    def on_ask_lines_toggled(self, checked):
-        self.settings["ask_lines_show"] = checked
+    def on_graph_1d_changed(self, _index):
+        key = self.graph_1d.currentData()
+        self.settings["graph_1d"] = key
+        self.settings.pop("ask_lines_show", None)
         save_settings(self.settings)
-        self.chart.show_ask_lines = checked
+        c = self.chart
+        if c.show_money != (key == "money"):
+            c.y_zoom = None             # (a price zoom isn't a dollar one, nor the other way)
+        c.show_ask_lines, c.show_money = key == "asks", key == "money"
         self.apply_ask_lines()
-        self.chart.update()
+        c.update()
 
     def apply_ask_lines(self):
-        """1D view with L2 Ask lines on: the asks of its candles read from the record (a thread)."""
+        """1D view with an L2 graph chosen: the asks (or the money) of its candles read from the record (a thread)."""
         c = self.chart
-        if not (self.ask_lines_show.isChecked() and c.intraday and c.ticker and c.times):
+        kind = {"asks": "asks", "money": "money"}.get(self.graph_1d.currentData())
+        if not (kind and c.intraday and c.ticker and c.times):
             return
         days = sorted({str(d) for d in c.dates})
-        self.ask_loader.request(c.ticker, c.times, days)
+        self.ask_loader.request(c.ticker, c.times, days, kind)
 
-    def on_ask_lines(self, ticker, times, slots):
+    def on_ask_lines(self, kind, ticker, times, slots):
         if ticker != self.chart.ticker:
+            return
+        if kind == "money":
+            self.chart.set_money(ticker, times, slots)
+            if not any(slots):
+                self.notify(f"L2 Total Money: no Level II recorded for {ticker} in these days", 6000)
             return
         from otc_ask_lines import colors_for
         colors = self.ask_colors[ticker] = colors_for(slots, self.ask_colors.get(ticker))
@@ -6533,7 +6554,8 @@ class MainWindow(QMainWindow):
             QProcess.startDetached(sys.executable, [str(APP_DIR / "otc_daily_gui.py")], str(APP_DIR))
 
 
-STARTUP_CHECK_S = 20                    # the launch's look at GitHub: longer (no connection?), the app starts
+STARTUP_CHECK_S = 20
+GRAPHS_1D = (("candles", "1-min candles"), ("asks", "L2 Ask Lines"), ("money", "L2 Total Money"))   # (the 1D graph's list)                    # the launch's look at GitHub: longer (no connection?), the app starts
 
 
 def wait_busy(text, fn, limit=None):
