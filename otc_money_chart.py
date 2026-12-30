@@ -4,8 +4,8 @@ on its Level II, the Bid's (green) and the Ask's (red): every offer's price x si
 an ask far above the others left out) - through every day the record keeps (otc_recorder.KEEP_DAYS), each change
 of the book (not tied to the candles: a minute with no trade still has its book).
 
-The days side by side, each its regular session only (9:30-16:00 US Eastern, otc_recorder.session: the book before
-the open is its value at the open; weekends, holidays, nights and the extended hours left out), a dashed line between
+The days side by side, each its regular session only (9:30-16:00 US Eastern, otc_recorder.session, from
+30 seconds after the open - OPEN_SKIP_MS: the pre-open token quotes left out -; weekends, holidays, nights and the extended hours left out), a dashed line between
 them. As the main chart: the wheel zooms the time around the mouse and a drag pans it; dragging a ruler (the dollars
 on the right, the times under it) zooms that axis, with Ctrl it pans it; a double click on a ruler fits that axis
 again, in the chart both. The legend (top left) has the time under the mouse and the Bid's / Ask's dollars then.
@@ -39,6 +39,9 @@ DAY_NAMES = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 RULER_ZOOM_PX = 150     # dragging a ruler this far zooms its axis e (2.7) times (the main chart's)
 WHEEL_ZOOM = 0.85       # a wheel step in: the time shown x this (out: / this)
 MIN_SPAN_MS = 60_000    # zoomed in at most to a minute
+# each day starts this long after the open: before it the market makers' token pre-open quotes (10,000 shares, a few
+# dollars) still show; by then 95% of the books have their real sizes (the record's 398 ticker-days, 2026-12-30)
+OPEN_SKIP_MS = 30_000
 
 
 def fmt_money(v: float) -> str:
@@ -129,7 +132,9 @@ class MoneyChart(QWidget):
             times = session(date.fromisoformat(day))
             if times is None or times[0] >= now:
                 continue            # (a weekend, a holiday; today before the open)
-            t0, t1 = times[0], min(times[1], now)
+            t0, t1 = times[0] + OPEN_SKIP_MS, min(times[1], now)
+            if t0 >= t1:
+                continue
             before = [e for e in ev if e[0] < t0]
             inside = [e for e in ev if t0 <= e[0] < t1]
             pts = ([(t0, *before[-1][1:])] if before else []) + inside
