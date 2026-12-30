@@ -72,7 +72,7 @@ from otc_update import Updater
 from otc_server_link import ServerLink, SharedData, set_link
 
 APP_NAME = "OTC Assistant"
-APP_VERSION = "2.7.392"
+APP_VERSION = "2.7.393"
 
 APP_DIR = Path(__file__).resolve().parent
 ORDER_LOG = APP_DIR / "order_log.txt"   # the Monitor tab's Order Log, kept between runs (this computer's)
@@ -764,7 +764,7 @@ def fix_fav_column(tbl: QTableWidget, col: int):
 
 TICKER_HISTORY = 20     # tickers kept in the ticker boxes' Down-arrow history
 MINUTES_REFRESH = 30    # seconds between readings of the 1D view's 1-minute candles
-TAB_L2, TAB_NEWS, TAB_ALERTS, TAB_MONEY = range(4)     # the tabs under the chart (left of it)
+TAB_L2, TAB_NEWS, TAB_ALERTS, TAB_MONEY, TAB_DEPTH = range(5)     # the tabs under the chart (left of it)
 
 
 class AfterTabs(QObject):
@@ -1540,6 +1540,7 @@ class MainWindow(QMainWindow):
         self.bottom_tabs.addTab("News")
         self.bottom_tabs.addTab("Alerts")
         self.bottom_tabs.addTab("L2 Money")
+        self.bottom_tabs.addTab("L2 Depth")
         self.bottom_tabs.setTabToolTip(TAB_L2, "Level II of the chart's ticker")
         self.bottom_tabs.setTabToolTip(TAB_NEWS, "The chart's ticker's news (the News Telegram Bot's channel, months of it)")
         self.bottom_tabs.setTabToolTip(TAB_ALERTS, "The chart's ticker's alerts (the chosen account's), by type")
@@ -1547,11 +1548,20 @@ class MainWindow(QMainWindow):
                                        "(green) and the Ask's (red) price x size of every offer, added (an ask far above the "
                                        "others, like OTCN's at 1.00, left out) - through every day the record keeps (14), each "
                                        "change of the book. The wheel zooms, a drag pans, a double click shows all.")
+        self.bottom_tabs.setTabToolTip(TAB_DEPTH, "L2 Depth: the chart's ticker's whole Level II through every day the record "
+                                       "keeps (14), as a heat map - the asks red, the bids green, the brighter the more "
+                                       "shares (or dollars: the button on its top right) at that price then; thin lines: "
+                                       "the best bid and ask. The mouse shows a price's size and its market makers.")
+        from otc_depth_chart import DepthChart, depth_events, prepare_depth
         from otc_money_chart import MoneyChart, MoneyLoader
         from otc_level2 import MARKET_LOG
         self.money_chart = MoneyChart()
         self.money_loader = MoneyLoader(MARKET_LOG, self)
         self.money_loader.done.connect(self.on_money)
+        self.depth_chart = DepthChart(self.settings.get("depth_units", "shares"))
+        self.depth_chart.units_changed.connect(self.on_depth_units)
+        self.depth_loader = MoneyLoader(MARKET_LOG, self, read=depth_events, prepare=prepare_depth)
+        self.depth_loader.done.connect(self.on_depth)
         self.histogram = self.level2.histogram      # (the volume at each price: on Level II's right)
         self.histogram.set_collapsed(self.settings.get("histogram_collapsed", False))
         self.histogram.collapsed_changed.connect(self.on_histogram_folded)
@@ -1572,13 +1582,14 @@ class MainWindow(QMainWindow):
         self.bottom_stack.addWidget(self.news_panel)
         self.bottom_stack.addWidget(self.ticker_alerts)
         self.bottom_stack.addWidget(self.money_chart)
+        self.bottom_stack.addWidget(self.depth_chart)
         self.level2_off = QLabel("Level II is off (the \"Level II\" checkbox over the chart): no Schwab stream.")
         self.level2_off.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.level2_off.setStyleSheet("color: #8a8a8a;")
         self.bottom_stack.addWidget(self.level2_off)
         blay.addWidget(self.bottom_stack, 1)
-        self.bottom_tabs.setCurrentIndex({"news": TAB_NEWS, "alerts": TAB_ALERTS, "money": TAB_MONEY}.get(
-            self.settings.get("bottom_tab"), TAB_L2))
+        self.bottom_tabs.setCurrentIndex({"news": TAB_NEWS, "alerts": TAB_ALERTS, "money": TAB_MONEY,
+                                          "depth": TAB_DEPTH}.get(self.settings.get("bottom_tab"), TAB_L2))
         self.bottom_tabs.currentChanged.connect(self.on_bottom_tab)
         self.show_bottom()
         self.level2.off = not self.level2_show.isChecked()     # hidden: no stream at all
@@ -2497,21 +2508,31 @@ class MainWindow(QMainWindow):
             self.hist_loader.request(ticker)
 
     def refresh_money(self):
-        """The L2 Money tab shown: the chart's ticker's L2 Total Money read from the record (a thread; every
-        MINUTES_REFRESH seconds while shown: today's grows)."""
-        if not hasattr(self, "money_chart") or self.bottom_tabs.currentIndex() != TAB_MONEY:
+        """The L2 Money / L2 Depth tab shown: the chart's ticker's L2 Total Money / whole book read from the record
+        (a thread; every MINUTES_REFRESH seconds while shown: today's grows)."""
+        if not hasattr(self, "depth_chart") or self.bottom_tabs.currentIndex() not in (TAB_MONEY, TAB_DEPTH):
             return
+        chart, loader = ((self.money_chart, self.money_loader) if self.bottom_tabs.currentIndex() == TAB_MONEY
+                         else (self.depth_chart, self.depth_loader))
         ticker = self.chart.ticker or ""
         if not ticker:
-            self.money_chart.clear("Open a chart: its ticker's Level II record shows here.")
-        elif ticker != self.money_chart.ticker:
-            self.money_chart.clear(f"Reading {ticker}'s Level II record...")
+            chart.clear("Open a chart: its ticker's Level II record shows here.")
+        elif ticker != chart.ticker:
+            chart.clear(f"Reading {ticker}'s Level II record...")
         if ticker:
-            self.money_loader.request(ticker)
+            loader.request(ticker)
 
     def on_money(self, ticker, days):
         if ticker == (self.chart.ticker or "") and self.bottom_tabs.currentIndex() == TAB_MONEY:
             self.money_chart.set_data(ticker, days)
+
+    def on_depth(self, ticker, data):
+        if ticker == (self.chart.ticker or "") and self.bottom_tabs.currentIndex() == TAB_DEPTH:
+            self.depth_chart.set_data(ticker, data)
+
+    def on_depth_units(self, units):
+        self.settings["depth_units"] = units
+        save_settings(self.settings)
 
     def on_hist_minutes(self, ticker, rows, error):
         if ticker != (self.chart.ticker or ""):
@@ -2869,7 +2890,8 @@ class MainWindow(QMainWindow):
 
     # ---- under the chart: Level II or the News panel ----
     def on_bottom_tab(self, index):
-        self.settings["bottom_tab"] = {TAB_NEWS: "news", TAB_ALERTS: "alerts", TAB_MONEY: "money"}.get(index, "level2")
+        self.settings["bottom_tab"] = {TAB_NEWS: "news", TAB_ALERTS: "alerts", TAB_MONEY: "money", TAB_DEPTH: "depth"}.get(
+            index, "level2")
         save_settings(self.settings)
         self.show_bottom()
 
@@ -2878,10 +2900,13 @@ class MainWindow(QMainWindow):
         shown."""
         news = self.bottom_tabs.currentIndex() == TAB_NEWS
         alerts = self.bottom_tabs.currentIndex() == TAB_ALERTS
+        depth = self.bottom_tabs.currentIndex() == TAB_DEPTH
         money = self.bottom_tabs.currentIndex() == TAB_MONEY
         on = self.level2_show.isChecked()
         self.bottom_stack.setCurrentWidget(self.news_panel if news else self.ticker_alerts if alerts
-                                           else self.money_chart if money else self.level2 if on else self.level2_off)
+                                           else self.money_chart if money else self.depth_chart if depth
+                                           else self.level2 if on else self.level2_off)
+        money = money or depth          # (both read the record: refresh_money)
         self.bottom.setVisible(news or alerts or money or on)
         self.show_ticker_alerts()
         if money:
@@ -3123,7 +3148,7 @@ class MainWindow(QMainWindow):
         self.show_news_button()             # the ticker's news (the News button's color and tooltip)
         self.show_ticker_alerts()           # and its alerts (the Alerts tab under the chart)
         self.refresh_histogram(new=True)    # and its volume at each price (the Histogram tab)
-        self.refresh_money()                # and its L2 Total Money (the L2 Money tab)
+        self.refresh_money()                # and its L2 Total Money / whole book (the L2 Money / L2 Depth tab)
         self.update_checklist()
         if self.level2_show.isChecked():
             self.level2.follow(ticker, self.chart_name)

@@ -63,14 +63,45 @@ def nice_step(span: float, target: int) -> float:
     return next(m * mag for m in (1, 2, 2.5, 5, 10) if raw <= m * mag)
 
 
+def lay_out(days, now=None):
+    """The days side by side on one time axis: days [(day, [(millis, ...)])] (oldest first) -> (segments
+    [(day, t0 ms, t1 ms, u0)], points [(u, ...)] oldest first, the axis' length): each day its regular session, from
+    OPEN_SKIP_MS after the open (the book before it carried to it) to its close (or now), DAY_GAP between them."""
+    now = time.time() * 1000 if now is None else now
+    kept = []           # [(day, open, end, [(ms, ...)])]: the sessions, each from its open
+    for day, ev in days:
+        times = session(date.fromisoformat(day))
+        if times is None or times[0] >= now:
+            continue            # (a weekend, a holiday; today before the open)
+        t0, t1 = times[0] + OPEN_SKIP_MS, min(times[1], now)
+        if t0 >= t1:
+            continue
+        before = [e for e in ev if e[0] < t0]
+        inside = [e for e in ev if t0 <= e[0] < t1]
+        pts = ([(t0, *before[-1][1:])] if before else []) + inside
+        if pts:
+            kept.append((day, pts[0][0], t1, pts))
+    total = sum(t1 - t0 for _, t0, t1, _ in kept) or 1
+    gap = total * DAY_GAP
+    segments, points, u = [], [], 0.0
+    for day, t0, t1, pts in kept:
+        segments.append((day, t0, t1, u))
+        points += [(u + (e[0] - t0), *e[1:]) for e in pts]
+        u += (t1 - t0) + gap
+    return segments, points, max(u - gap, 1.0)
+
+
 class MoneyLoader(QObject):
     """done(ticker, days) in the GUI thread: [(day "YYYY-MM-DD", [(millis, bid $, ask $)])] of every day the record
-    has the ticker's Level II, oldest first (the days before the newest read once)."""
-    done = pyqtSignal(str, list)
+    has the ticker's Level II, oldest first (the days before the newest read once). read: a day's events
+    (folder, ticker, day) -> [(millis, ...)] (money_events; the L2 Depth tab's otc_depth_chart.depth_events);
+    prepare: what done gets made of the days, in the thread too (None: the days)."""
+    done = pyqtSignal(str, object)
 
-    def __init__(self, folder, parent=None):
+    def __init__(self, folder, parent=None, read=money_events, prepare=None):
         super().__init__(parent)
         self.folder = Path(folder)
+        self.read, self.prepare = read, prepare
         self.cache = {}         # (ticker, day) -> events
         self.lock = threading.Lock()
 
@@ -92,7 +123,7 @@ class MoneyLoader(QObject):
                 with self.lock:
                     events = self.cache.get((ticker, day))
                 if events is None:
-                    events = money_events(self.folder, ticker, day)
+                    events = self.read(self.folder, ticker, day)
                     if n < len(days) - 1:       # (the newest one still grows)
                         with self.lock:
                             self.cache[(ticker, day)] = events
@@ -100,6 +131,11 @@ class MoneyLoader(QObject):
                     out.append((day, events))
         except Exception:
             pass
+        if self.prepare is not None:
+            try:
+                out = self.prepare(out)
+            except Exception:
+                out = None
         self.done.emit(ticker, out)
 
 
@@ -125,29 +161,7 @@ class MoneyChart(QWidget):
         """days: MoneyLoader's [(day, [(millis, bid, ask)])]. The same ticker keeps its zoom."""
         same = ticker == self.ticker
         self.ticker, self.days = ticker, days
-        self.segments, self.points = [], []
-        now = time.time() * 1000
-        kept = []           # [(day, open, end, [(ms, bid, ask)])]: the sessions, each from its open
-        for day, ev in days:
-            times = session(date.fromisoformat(day))
-            if times is None or times[0] >= now:
-                continue            # (a weekend, a holiday; today before the open)
-            t0, t1 = times[0] + OPEN_SKIP_MS, min(times[1], now)
-            if t0 >= t1:
-                continue
-            before = [e for e in ev if e[0] < t0]
-            inside = [e for e in ev if t0 <= e[0] < t1]
-            pts = ([(t0, *before[-1][1:])] if before else []) + inside
-            if pts:
-                kept.append((day, pts[0][0], t1, pts))
-        total = sum(t1 - t0 for _, t0, t1, _ in kept) or 1
-        gap = total * DAY_GAP
-        u = 0.0
-        for day, t0, t1, pts in kept:
-            self.segments.append((day, t0, t1, u))
-            self.points += [(u + (t - t0), b, a) for t, b, a in pts]
-            u += (t1 - t0) + gap
-        self.total_u = max(u - gap, 1.0)
+        self.segments, self.points, self.total_u = lay_out(days)
         self.us = [pt[0] for pt in self.points]
         if not same:
             self.view = self.y_zoom = None
@@ -248,7 +262,54 @@ class MoneyChart(QWidget):
                 p.drawText(QRectF(plot.right() + 6, y - 8, RIGHT_W - 8, 16),
                            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, fmt_money(v))
             v += step
-        # the days: a dashed line between them, the day's name under it; zoomed in, its hours too
+        labels = self._draw_days(p, plot)
+        # the lines: steps (a book holds until it changes)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        for side, color in ((2, ASK), (1, BID)):
+            path = QPainterPath()
+            prev_seg = None
+            for k, pt in enumerate(shown):
+                x, y = self._x(pt[0], plot), py(pt[side])
+                seg = self._segment_of(pt[0])
+                if k == 0 or seg != prev_seg:
+                    path.moveTo(x, y)
+                else:
+                    path.lineTo(x, path.currentPosition().y())
+                    path.lineTo(x, y)
+                prev_seg = seg
+                nxt = shown[k + 1][0] if k + 1 < len(shown) else None
+                if nxt is None or self._segment_of(nxt) != seg:    # its day's end: to the day's last time
+                    day, t0, t1, s0 = self.segments[seg]
+                    path.lineTo(self._x(s0 + (t1 - t0), plot), y)
+            pen = QPen(color, 1.5)
+            pen.setCosmetic(True)
+            p.setPen(pen)
+            p.drawPath(path)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        p.setClipping(False)
+        self._draw_time_axis(p, plot, labels, f, fm)
+        # the last values on the right axis
+        last = self.points[-1]
+        for value, color in ((last[2], ASK), (last[1], BID)):
+            if plot.top() <= py(value) <= plot.bottom():       # (zoomed: one off the scale isn't tagged)
+                self._tag(p, plot.right() + 1, py(value), fmt_money(value), color.darker(200), color, fm)
+        # the crosshair, and the legend: the time under the mouse (else the last book) and its dollars
+        at_u = None
+        if self.mouse is not None and plot.contains(self.mouse) and self.drag is None:
+            mx = self.mouse.x()
+            p.setPen(QPen(CROSS, 1))
+            p.drawLine(QPointF(mx, plot.top() + 1), QPointF(mx, plot.bottom() - 1))
+            p.drawLine(QPointF(plot.left() + 1, self.mouse.y()), QPointF(plot.right() - 1, self.mouse.y()))
+            value = lo + (plot.bottom() - 2 - self.mouse.y()) / (plot.height() - 4) * (hi - lo)
+            self._tag(p, plot.right() + 1, self.mouse.y(), fmt_money(value), QColor("#d6d6d6"), None, fm,
+                      fg=QColor("#111111"))
+            at_u = self._u(mx, plot)
+        self._legend(p, plot, fm, at_u)
+        p.end()
+
+    def _draw_days(self, p, plot):
+        """The days: a dashed line between them (clipped to the chart, left so); their names and, zoomed in, their
+        hours: the time axis' labels [(x, text, bold)]."""
         p.setClipRect(plot.adjusted(1, 1, -1, -1))
         pen = QPen(DAY_LINE, 1, Qt.PenStyle.DashLine)
         pen.setCosmetic(True)
@@ -277,31 +338,9 @@ class MoneyChart(QWidget):
                             p.setPen(QPen(GRID, 1))
                             p.drawLine(QPointF(x, plot.top() + 1), QPointF(x, plot.bottom() - 1))
                     t += hour_ms
-        # the lines: steps (a book holds until it changes)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        for side, color in ((2, ASK), (1, BID)):
-            path = QPainterPath()
-            prev_seg = None
-            for k, pt in enumerate(shown):
-                x, y = self._x(pt[0], plot), py(pt[side])
-                seg = self._segment_of(pt[0])
-                if k == 0 or seg != prev_seg:
-                    path.moveTo(x, y)
-                else:
-                    path.lineTo(x, path.currentPosition().y())
-                    path.lineTo(x, y)
-                prev_seg = seg
-                nxt = shown[k + 1][0] if k + 1 < len(shown) else None
-                if nxt is None or self._segment_of(nxt) != seg:    # its day's end: to the day's last time
-                    day, t0, t1, s0 = self.segments[seg]
-                    path.lineTo(self._x(s0 + (t1 - t0), plot), y)
-            pen = QPen(color, 1.5)
-            pen.setCosmetic(True)
-            p.setPen(pen)
-            p.drawPath(path)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-        p.setClipping(False)
-        # the time axis
+        return labels
+
+    def _draw_time_axis(self, p, plot, labels, f, fm):
         p.setPen(AXIS_TEXT)
         right_of = -1e9
         for x, text, bold in sorted(labels):
@@ -315,24 +354,6 @@ class MoneyChart(QWidget):
                        Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, text)
             right_of = x + w + 4
         p.setFont(f)
-        # the last values on the right axis
-        last = self.points[-1]
-        for value, color in ((last[2], ASK), (last[1], BID)):
-            if plot.top() <= py(value) <= plot.bottom():       # (zoomed: one off the scale isn't tagged)
-                self._tag(p, plot.right() + 1, py(value), fmt_money(value), color.darker(200), color, fm)
-        # the crosshair, and the legend: the time under the mouse (else the last book) and its dollars
-        at_u = None
-        if self.mouse is not None and plot.contains(self.mouse) and self.drag is None:
-            mx = self.mouse.x()
-            p.setPen(QPen(CROSS, 1))
-            p.drawLine(QPointF(mx, plot.top() + 1), QPointF(mx, plot.bottom() - 1))
-            p.drawLine(QPointF(plot.left() + 1, self.mouse.y()), QPointF(plot.right() - 1, self.mouse.y()))
-            value = lo + (plot.bottom() - 2 - self.mouse.y()) / (plot.height() - 4) * (hi - lo)
-            self._tag(p, plot.right() + 1, self.mouse.y(), fmt_money(value), QColor("#d6d6d6"), None, fm,
-                      fg=QColor("#111111"))
-            at_u = self._u(mx, plot)
-        self._legend(p, plot, fm, at_u)
-        p.end()
 
     def _segment_of(self, u):
         k = 0
